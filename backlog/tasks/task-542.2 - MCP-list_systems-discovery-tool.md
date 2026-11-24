@@ -1,9 +1,10 @@
 ---
 id: TASK-542.2
 title: MCP list_systems discovery tool
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-11-24T19:12:00Z'
+updated_date: '2026-11-24T19:12:00Z'
 labels: []
 dependencies:
   - TASK-542.1
@@ -53,3 +54,9 @@ TASK-542.1 (stacked on MR !356).
 - [ ] #3 Results are ordered by case-folded hostname then system ID, with an opaque keyset cursor that is rejected when reused with other filters
 - [ ] #4 Docs and tool description updated; database-backed tests cover scoping, filters, wildcard escaping and paging
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+LOCK: OpenCode on vm-agent in /home/mcamp/code/crystal-forge/TASK-542.2-mcp-list-systems
+<!-- SECTION:NOTES:END -->
