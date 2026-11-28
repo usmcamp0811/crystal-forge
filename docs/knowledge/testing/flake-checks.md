@@ -519,23 +519,14 @@ exact-test guard. Progress adds no heartbeat, command-argument dump, environment
 dump, or `--nocapture`. Earlier aggregate compilation output did not identify a
 hung target or the cause of a remote failure; these boundaries aid future diagnosis.
 
-For the checks `server-regressions`, `niks3-cache`, and
-`builder-evaluator-packaging`, current CI invokes
-`bash packages/ci/public-cache-build.sh` before the normal build attribute.
-The `integration-access` job, the full `web-ui-check` job, and the
-`web-ui-baseline-candidates` job use the same wrapper. The full browser job and
-the candidate job are manual and optional (`allow_failure: true`).
-Other matrix entries keep their existing commands. This is command-local policy, not removal of organization
-caches from global configuration or a change to the application's Attic access.
-The wrapper validates public-only substituters, empty extra substituters, and
-rejection of flake-supplied cache settings. It bounds connection attempts to
-10 seconds, stalled downloads to 30 seconds, and download attempts to two, with
-fallback source builds and signature checks retained. Builder settings remain
-inherited; these limits do not bound total compilation or test duration. It
-prints the actual Nix version, a boolean inherited-cache indicator, and known
-effective settings without exposing unknown runner values. Local configuration
-evidence does not establish the remote runner's settings or a CI pass. No manual
-baseline action is implied by this catalog entry.
+CI commands use plain `nix`. The runner hosts' Nix daemon configuration
+(Campground infrastructure) supplies the Niks3 and cache.nixos.org substituters,
+their signing keys, distributed builders and resource limits; the repository
+does not override them. TASK-470's `public-cache-build.sh` wrapper, which forced
+cache.nixos.org and `--builders '' --max-jobs 1 --cores 2` while the former Attic
+cache was unhealthy, is removed. Offline database and complexity execution keeps
+its `--offline`, no-substituter, no-builder options: they ensure that execution
+never acquires a missing prerequisite.
 
 ### `builder-evaluator-packaging`
 
