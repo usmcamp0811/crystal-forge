@@ -1,3 +1,12 @@
+# A new commit cancels the superseded merge request pipeline. Deployment,
+# Pages publication and version bumps are not interruptible.
+workflow:
+  auto_cancel:
+    on_new_commit: interruptible
+
+default:
+  interruptible: true
+
 stages:
   - check
   - metrics
@@ -11,8 +20,8 @@ docs-site-check:
   tags:
     - nix
   script:
-    - nix build .#docs-site.tests.browser -L --out-link docs-site-check-result --builders '' --max-jobs 1 --cores 2
-    - nix build .#docs-site -L --out-link docs-site-result --builders '' --max-jobs 1 --cores 2
+    - nix build .#docs-site.tests.browser -L --out-link docs-site-check-result
+    - nix build .#docs-site -L --out-link docs-site-result
     - mkdir -p public docs-site-screenshots
     - cp -rL docs-site-result/share/docs-site/. public/
     - cp -rL docs-site-check-result/screenshots/. docs-site-screenshots/
@@ -30,7 +39,8 @@ docs-pages:
   stage: deploy
   tags:
     - nix
-  dependencies:
+  interruptible: false
+  needs:
     - docs-site-check
   script:
     - test -s public/index.html
@@ -55,15 +65,13 @@ coverage-check:
     - chmod 600 ~/.netrc
   needs:
     - component-tests
-    - state-machine-tests
-    - cve-processing-test
-    - dashboard-visibility-tests
+    - database-tests
+    - database-launcher-tests
   script:
     # This job reads artifacts only. All test failures belong to their producers.
     - >-
       nix run .#coverage -- coverage-report
       coverage-artifacts/component-cf-server-core-drv
-      coverage-artifacts/component-cf-server-drv
       coverage-artifacts/component-cf-agent-drv
       coverage-artifacts/component-cf-builder-drv
       coverage-artifacts/component-cf-keygen-drv
@@ -81,15 +89,17 @@ complexity-check:
   stage: metrics
   tags:
     - nix
+  # Depends on nothing; do not wait for the check stage.
+  needs: []
   before_script:
     - echo "machine ${CI_SERVER_HOST}" > ~/.netrc
     - echo "login gitlab-ci-token" >> ~/.netrc
     - echo "password ${CI_JOB_TOKEN}" >> ~/.netrc
     - chmod 600 ~/.netrc
   script:
-    - nix build .#code-metrics.complexity-report --no-link --option substitute true --option substituters https://cache.nixos.org --option extra-substituters '' --option accept-flake-config false --builders '' --max-jobs 1 --cores 2
-    - nix develop .#sqlx --option substitute true --option substituters https://cache.nixos.org --option extra-substituters '' --option accept-flake-config false --builders '' --max-jobs 1 --cores 2 -c env CARGO_NET_OFFLINE=false cargo fetch --locked --manifest-path packages/default/Cargo.toml
-    - nix develop .#sqlx --option substitute true --option substituters https://cache.nixos.org --option extra-substituters '' --option accept-flake-config false --builders '' --max-jobs 1 --cores 2 -c env CARGO_NET_OFFLINE=false cargo fetch --locked --manifest-path packages/web-ui/Cargo.toml
+    - nix build .#code-metrics.complexity-report --no-link
+    - nix develop .#sqlx -c env CARGO_NET_OFFLINE=false cargo fetch --locked --manifest-path packages/default/Cargo.toml
+    - nix develop .#sqlx -c env CARGO_NET_OFFLINE=false cargo fetch --locked --manifest-path packages/web-ui/Cargo.toml
     - |
       export CARGO_NET_OFFLINE=true
       export SQLX_OFFLINE=true
@@ -123,6 +133,7 @@ auto-bump-patch:
   stage: bump
   tags:
     - nix
+  interruptible: false
   before_script:
     - git remote set-url origin "https://oauth2:${GITLAB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git"
   script:
@@ -136,6 +147,7 @@ manual-version-bump:
   stage: bump
   tags:
     - nix
+  interruptible: false
   before_script:
     - git remote set-url origin "https://oauth2:${GITLAB_TOKEN}@${CI_SERVER_HOST}/${CI_PROJECT_PATH}.git"
   script:
@@ -146,57 +158,47 @@ manual-version-bump:
   variables:
     NEW_VERSION: ""
 
-# Implemented integration owners run automatically and are required. The normal
-# owner aggregate builds every registered scenario gate and fails when any gate
-# fails. Never build a `.run` output here: it records a failed scenario and can
-# still build successfully. Access, Delivery and Assurance have real scenarios;
-# Upgrade is added only with a real approved version transition. See
-# docs/knowledge/testing/integration-coverage-map.md for the remaining gaps.
-integration-access:
+# Implemented integration owners run automatically and are required. Each
+# registered scenario gate runs as its own job in a child pipeline generated
+# from the owners' `scenarios` sets (packages/ci/integration-pipeline.nix), so
+# scenarios run concurrently and a failed one can be retried alone.
+# `strategy: depend` fails this pipeline when any scenario fails. The packages
+# every scenario boots are built here first, so scenario jobs substitute them
+# instead of each compiling them. Never build a `.run` output as a gate: it
+# records a failed scenario and can still build successfully. Remaining gaps:
+# docs/knowledge/testing/integration-coverage-map.md.
+integration-pipeline:
   stage: check
   tags:
     - nix
-  retry:
-    max: 2
-    when:
-      - runner_system_failure
+  needs: []
   before_script:
     - echo "machine ${CI_SERVER_HOST}" > ~/.netrc
     - echo "login gitlab-ci-token" >> ~/.netrc
     - echo "password ${CI_JOB_TOKEN}" >> ~/.netrc
     - chmod 600 ~/.netrc
   script:
-    - sh packages/ci/integration-owner-build.sh integration-access
+    - nix build .#default.cf-server-drv .#default.cf-agent-drv .#default.cf-builder-drv --no-link -L
+    - nix eval --json .#checks.x86_64-linux --apply "$(cat packages/ci/integration-pipeline.nix)" > integration-pipeline.yml
   artifacts:
-    when: always
-    expire_in: 30 days
     paths:
-      - integration-evidence/
-    expose_as: "Integration Access Evidence"
+      - integration-pipeline.yml
   only:
     - merge_requests
     - main
 
-integration-delivery:
-  extends: integration-access
-  script:
-    - sh packages/ci/integration-owner-build.sh integration-delivery
-  artifacts:
-    expose_as: "Integration Delivery Evidence"
-
-integration-assurance:
-  extends: integration-access
-  script:
-    - sh packages/ci/integration-owner-build.sh integration-assurance
-  artifacts:
-    expose_as: "Integration Assurance Evidence"
-
-integration-upgrade:
-  extends: integration-access
-  script:
-    - sh packages/ci/integration-owner-build.sh integration-upgrade
-  artifacts:
-    expose_as: "Integration Upgrade Evidence"
+integration-scenarios:
+  stage: check
+  needs:
+    - integration-pipeline
+  trigger:
+    include:
+      - artifact: integration-pipeline.yml
+        job: integration-pipeline
+    strategy: depend
+  only:
+    - merge_requests
+    - main
 
 # Ordinary component builds own unit, evaluator-protocol and schema checks.
 # Pure module assertions and developer-command selftests run directly here;
@@ -217,18 +219,25 @@ component-tests:
     - chmod 600 ~/.netrc
   script:
     - |
-      for component in cf-server-core-drv cf-server-drv cf-agent-drv cf-builder-drv cf-keygen-drv; do
+      # integration-pipeline builds cf-server-drv, cf-agent-drv and cf-builder-drv
+      # (agent and builder tests run in their check phases). Coverage needs the
+      # instrumented agent and builder variants here.
+      components="cf-server-core-drv cf-keygen-drv"
+      if [ "${CF_COVERAGE:-0}" = 1 ]; then
+        components="cf-server-core-drv cf-agent-drv cf-builder-drv cf-keygen-drv"
+      fi
+      for component in $components; do
         target=".#default.$component"
         if [ "${CF_COVERAGE:-0}" = 1 ]; then target="$target.coverage"; fi
-        sh packages/ci/public-cache-build.sh "$target" -L --show-trace --builders '' --max-jobs 1 --cores 2
+        nix build "$target" -L --show-trace
         if [ "${CF_COVERAGE:-0}" = 1 ]; then
           mkdir -p coverage-artifacts
           cp -rL --no-preserve=mode "$(nix eval --raw "$target.profile.outPath")" "coverage-artifacts/component-$component"
         fi
       done
-    - nix build .#cf-nixos-module .#cf-nixos-module.tests.helper .#cf-nixos-module.tests.generation --no-link -L --show-trace --builders '' --max-jobs 1 --cores 2
-    - nix build .#nixos-options-metadata .#oscal-fixture .#okf-knowledge .#xccdf-1-2-schemas -L --show-trace --builders '' --max-jobs 1 --cores 2
-    - nix build .#code-metrics.complexity-report --no-link --option substituters https://cache.nixos.org --option extra-substituters '' --option accept-flake-config false --builders '' --max-jobs 1 --cores 2
+    - nix build .#cf-nixos-module .#cf-nixos-module.tests.helper .#cf-nixos-module.tests.generation --no-link -L --show-trace
+    - nix build .#nixos-options-metadata .#oscal-fixture .#okf-knowledge .#xccdf-1-2-schemas -L --show-trace
+    - nix build .#code-metrics.complexity-report --no-link
     - |
       for suite in builder-cve stig packaging; do
         nix eval --impure --json --expr "
@@ -252,7 +261,7 @@ component-tests:
         in [ p.bash p.coreutils p.gnugrep p.gnused p.iproute2 p.procps p.util-linux
              p.nodejs p.python3 p.nix-eval-jobs.nix p.nix-eval-jobs p.git
              p.remarshal p.jq p.libxml2 p.openscap ]
-      ' --builders '' --max-jobs 1 --cores 2 --command bash -euo pipefail -c '
+      ' --command bash -euo pipefail -c '
         bash modules/nixos/crystal-forge/tests/discovery.sh
         bash modules/nixos/crystal-forge/tests/packaging.sh
         core_target=.#default.cf-server-core-drv
@@ -293,33 +302,18 @@ component-tests:
 # scanning filters) and dashboard's two ignored visibility groups. All three
 # apps share invocation-owned initialization, root privilege separation and
 # fail-closed completion receipts; they do not share a running database.
-cve-processing-test:
-  extends: state-machine-tests
-  variables:
-    DATABASE_TEST_APP: cve-test
-  artifacts: &database-ci-evidence
-    when: always
-    expire_in: 30 days
-    paths:
-      - database-ci-evidence/
-      - coverage-artifacts/
-
-# Runs the dashboard aggregate visibility regressions (queries::dashboard::tests::visibility_
-# and handlers::api::dashboard::tests::visibility_, all #[ignore]-marked) via the
-# repo-owned `devScripts.dashboard-visibility-test` isolated process-compose app.
-dashboard-visibility-tests:
-  extends: state-machine-tests
-  variables:
-    DATABASE_TEST_APP: dashboard-visibility-test
-  artifacts: *database-ci-evidence
-
-# One invocation-owned PostgreSQL cluster and Cargo target directory run the
-# unique ignored library/integration regressions and populated migration
-# rehearsals. Nonignored library tests stay in ordinary component builds.
-state-machine-tests:
+# PostgreSQL-backed suites. Each launcher starts its own invocation-owned
+# PostgreSQL cluster with root privilege separation and a fail-closed
+# completion receipt; nothing shares a running database. The CVE and
+# dashboard suites share one job, and so one Cargo compilation (the dashboard
+# selections are a subset of the CVE configuration). The state-machine suite,
+# the longest, runs in parallel in its own job.
+database-tests:
   stage: check
   tags:
     - nix
+  variables:
+    DATABASE_TEST_APPS: state-machine-test
   before_script:
     - echo "machine ${CI_SERVER_HOST}" > ~/.netrc
     - echo "login gitlab-ci-token" >> ~/.netrc
@@ -330,23 +324,23 @@ state-machine-tests:
     # must fail on missing prerequisites instead of fetching them during tests.
     - |
       if [ "${CF_COVERAGE:-0}" = 1 ]; then
-        nix build .#coverage --no-link --builders '' --max-jobs 1 --cores 2
+        nix build .#coverage --no-link
       fi
-    - nix build ".#devScripts.${DATABASE_TEST_APP:-state-machine-test}" --no-link --builders '' --option substituters https://cache.nixos.org --option extra-substituters '' --option accept-flake-config false --max-jobs 1 --cores 2
-    - nix develop .#sqlx --builders '' --option substituters https://cache.nixos.org --option extra-substituters '' --option accept-flake-config false --max-jobs 1 --cores 2 -c cargo fetch --locked --manifest-path packages/default/Cargo.toml
     - |
-      if [ -n "${DATABASE_TEST_APP:-}" ]; then
+      for app in $DATABASE_TEST_APPS; do
+        nix build ".#devScripts.$app" --no-link
+      done
+    - nix develop .#sqlx -c cargo fetch --locked --manifest-path packages/default/Cargo.toml
+    # Failure-path checks of the CVE and dashboard launchers (initialization,
+    # Cargo failure, empty and unrelated selections, receipts, interruption).
+    - |
+      if [ "$DATABASE_TEST_APPS" != state-machine-test ]; then
         nix shell --impure --expr '
           let
             f = builtins.getFlake ("git+file://" + toString ./.);
             p = import f.inputs.nixpkgs { system = builtins.currentSystem; };
           in [ p.python3 p.bash ]
-        ' --builders '' --option substituters https://cache.nixos.org \
-          --option extra-substituters '' --option accept-flake-config false \
-          --max-jobs 1 --cores 2 --command true
-      fi
-    - |
-      if [ -n "${DATABASE_TEST_APP:-}" ]; then
+        ' --command true
         nix shell --offline --option substituters '' --option substitute false \
           --option builders '' --option fallback false \
           --option accept-flake-config false --max-jobs 0 --no-update-lock-file \
@@ -356,22 +350,31 @@ state-machine-tests:
               p = import f.inputs.nixpkgs { system = builtins.currentSystem; };
             in [ p.python3 p.bash ]
           ' --command python3 packages/devScripts/tests/database-ci-test.py \
-            "database-ci-evidence/$DATABASE_TEST_APP" "$DATABASE_TEST_APP"
+            database-ci-evidence $DATABASE_TEST_APPS
       fi
     - |
       export CARGO_NET_OFFLINE=true SQLX_OFFLINE=true
-      if [ "${CF_COVERAGE:-0}" = 1 ]; then
-        export CF_LLVM_BIN="$(nix eval --raw .#coverage.llvm.outPath)/bin"
-        export CF_COVERAGE_DIR="$PWD/coverage-artifacts/${DATABASE_TEST_APP:-state-machine-test}"
-      fi
-      nix run --offline --option substituters '' --option substitute false \
-        --option builders '' --option fallback false \
-        --option accept-flake-config false --max-jobs 0 --no-update-lock-file \
-        ".#devScripts.${DATABASE_TEST_APP:-state-machine-test}" -- -t=false up
+      for app in ${DATABASE_TEST_APP:-$DATABASE_TEST_APPS}; do
+        if [ "${CF_COVERAGE:-0}" = 1 ]; then
+          export CF_LLVM_BIN="$(nix eval --raw .#coverage.llvm.outPath)/bin"
+          export CF_COVERAGE_DIR="$PWD/coverage-artifacts/$app"
+        fi
+        nix run --offline --option substituters '' --option substitute false \
+          --option builders '' --option fallback false \
+          --option accept-flake-config false --max-jobs 0 --no-update-lock-file \
+          ".#devScripts.$app" -- -t=false up
+      done
   artifacts:
     when: always
+    expire_in: 30 days
     paths:
+      - database-ci-evidence/
       - coverage-artifacts/
   only:
     - merge_requests
     - main
+
+database-launcher-tests:
+  extends: database-tests
+  variables:
+    DATABASE_TEST_APPS: cve-test dashboard-visibility-test
