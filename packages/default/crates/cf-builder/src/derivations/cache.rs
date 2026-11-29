@@ -692,7 +692,6 @@ mod tests {
     use super::{attic_streaming_push_args, format_command_for_log, run_prepared_niks3_push};
     use cf_config::cache_credentials::PreparedNiks3Push;
     use cf_protocol::cache::Niks3WriteAuth;
-    use std::os::unix::fs::PermissionsExt;
     use std::path::PathBuf;
     use std::time::Duration;
 
@@ -720,8 +719,7 @@ mod tests {
     fn fake_niks3(body: &str) -> (tempfile::TempDir, PreparedNiks3Push, PathBuf) {
         let directory = tempfile::tempdir().unwrap();
         let script = directory.path().join("niks3");
-        std::fs::write(&script, format!("#!/bin/sh\nset -eu\n{body}\n")).unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_fixtures::write_executable(&script, &format!("#!/bin/sh\nset -eu\n{body}\n"));
         let mut prepared = PreparedNiks3Push::new(
             "https://write.example.org",
             &Niks3WriteAuth::Token {
@@ -1163,7 +1161,6 @@ async fn ensure_attic_client_available() -> anyhow::Result<()> {
 #[cfg(test)]
 mod attic_url_tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[tokio::test]
     async fn attic_login_cli_receives_canonical_base_and_existing_token_argument() {
@@ -1200,10 +1197,12 @@ mod attic_url_tests {
             let remote = format!("builder-url-test-{index}");
             let directory = tempfile::tempdir().unwrap();
             let script = directory.path().join("attic");
-            std::fs::write(&script, format!(
-                "#!/bin/sh\nset -eu\ntest \"$#\" = 4\ntest \"$1\" = login\ntest \"$2\" = '{remote}'\ntest \"$3\" = '{expected}'\ntest \"$4\" = synthetic-attic-cli-token\ntest \"$HOME\" = /var/lib/crystal-forge\ntest \"$XDG_CONFIG_HOME\" = /var/lib/crystal-forge/.config\n"
-            )).unwrap();
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+            crate::test_fixtures::write_executable(
+                &script,
+                &format!(
+                    "#!/bin/sh\nset -eu\ntest \"$#\" = 4\ntest \"$1\" = login\ntest \"$2\" = '{remote}'\ntest \"$3\" = '{expected}'\ntest \"$4\" = synthetic-attic-cli-token\ntest \"$HOME\" = /var/lib/crystal-forge\ntest \"$XDG_CONFIG_HOME\" = /var/lib/crystal-forge/.config\n"
+                ),
+            );
             clear_attic_logged(&remote);
             // Execute an immutable interpreter, not the freshly written file.
             // Concurrent fork/exec can briefly retain a writable descriptor to

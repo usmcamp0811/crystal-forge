@@ -29,7 +29,27 @@ ordinal: 579000
 cf-server unit tests that write a fake executable and run it at once can fail when a concurrent test thread forks and the child inherits the fixture's write descriptor (exec gives ETXTBSY). TASK-529 notes record six such tests failing across runs in builders.rs, cve_worker.rs and derivations/cache.rs, including on unmodified origin/dev. TASK-542.1 saw it again on 2026-11-24: derivations::cache::publication_signing_tests::selected_publication_key_signs_resolved_root_and_propagates_failure failed with NotFound at cache.rs:638 (the script never ran, so its arguments file was not written). The same code passed in the previous farm run. TASK-491 fixed only the raw-fork regression in builders.rs.
 
 ## Desired outcome
-The cf-server-core-drv check phase does not fail because of the fixture exec race, for example: write each fake executable to a temporary name and rename it after the descriptor is closed, or retry exec on ETXTBSY only in the test helper.
+Test suites do not fail because of the fixture exec race. Renaming a fixture after closing it does not help: an inherited descriptor refers to the inode, not the name. Retrying hides the race instead of removing it.
+
+## Non-goals
+- No change to production spawn, executable invocation or error mapping.
+- No test disabled, serialized, retried or weakened; no CI retry logic.
+
+## Architectural constraints
+- Reuse the existing TASK-491 mechanism (`write_nix_version_fixture`): only a short-lived `/bin/sh` child opens the fixture for writing, and the test waits for it to exit.
+- No new crate, dependency or generated wrapper executable.
+
+## Verification plan
+Reproduce before the fix; run the affected test binaries repeatedly with their normal parallelism on the build farm before and after; CI component-tests and database jobs.
+
+## Impact areas
+Test modules only: cf-server, cf-builder, cf-agent.
+
+## Risk
+Low (test-only).
+
+## Dependencies
+TASK-491 (merged mechanism).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria

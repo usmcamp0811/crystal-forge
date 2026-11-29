@@ -741,6 +741,21 @@ pub async fn watch_system(agent_state: Arc<Mutex<AgentState>>) -> Result<()> {
 mod tests {
     use super::*;
 
+    /// Writes an executable test fixture without a writable descriptor in this
+    /// process; see `cf_agent`'s `test_fixtures` module for the `ETXTBSY` race
+    /// this avoids. Binary test modules cannot use library test-only items.
+    fn write_executable(path: &std::path::Path, contents: &str) {
+        let status = std::process::Command::new("/bin/sh")
+            .arg("-c")
+            .arg("printf '%s' \"$1\" > \"$2\" && chmod 700 \"$2\"")
+            .arg("write-executable-fixture")
+            .arg(contents)
+            .arg(path)
+            .status()
+            .expect("fixture writer child should run");
+        assert!(status.success(), "fixture writer child should succeed");
+    }
+
     #[test]
     fn activation_reporting_cli_dispatches_only_the_narrow_helper_mode() {
         fn parse(arguments: &[&str]) -> Result<Option<(String, Option<Uuid>)>> {
@@ -826,8 +841,7 @@ mod tests {
             (r#"{"cf-netrc-authority":{"value":false}}"#, false),
             ("invalid-json-private-diagnostic", false),
         ] {
-            std::fs::write(&program, format!("#!/bin/sh\nprintf '%s' '{settings}'\n")).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            write_executable(&program, &format!("#!/bin/sh\nprintf '%s' '{settings}'\n"));
             let capabilities = runtime_capabilities(program.as_os_str()).await;
             assert!(capabilities.supports_niks3);
             assert_eq!(capabilities.supports_niks3_basic_read, expected);

@@ -581,7 +581,6 @@ async fn run_publication_command(
 #[cfg(test)]
 mod publication_signing_tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[tokio::test]
     async fn publication_signing_preserves_unsigned_and_other_adapters() {
@@ -627,11 +626,13 @@ mod publication_signing_tests {
                 ..Default::default()
             };
             for exit in [0, 23] {
-                std::fs::write(&script, format!(
-                    "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nprintf 'synthetic-private-key https://private.invalid/?token=secret' >&2\nexit {exit}\n",
-                    arguments.display(),
-                )).unwrap();
-                std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+                crate::test_utils::executable::write_executable(
+                    &script,
+                    &format!(
+                        "#!/bin/sh\nprintf '%s\\n' \"$@\" > '{}'\nprintf 'synthetic-private-key https://private.invalid/?token=secret' >&2\nexit {exit}\n",
+                        arguments.display(),
+                    ),
+                );
                 let result =
                     sign_publication_root(&selected, resolved, &build, script.to_str().unwrap())
                         .await;
@@ -1012,7 +1013,6 @@ async fn ensure_attic_client_available() -> anyhow::Result<()> {
 #[cfg(test)]
 mod attic_url_tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
 
     #[tokio::test]
     async fn attic_login_cli_receives_canonical_base_and_existing_token_argument() {
@@ -1049,10 +1049,12 @@ mod attic_url_tests {
             let remote = format!("server-url-test-{index}");
             let directory = tempfile::tempdir().unwrap();
             let script = directory.path().join("attic");
-            std::fs::write(&script, format!(
-                "#!/bin/sh\nset -eu\ntest \"$#\" = 4\ntest \"$1\" = login\ntest \"$2\" = '{remote}'\ntest \"$3\" = '{expected}'\ntest \"$4\" = synthetic-attic-cli-token\ntest \"$HOME\" = /var/lib/crystal-forge\ntest \"$XDG_CONFIG_HOME\" = /var/lib/crystal-forge/.config\n"
-            )).unwrap();
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+            crate::test_utils::executable::write_executable(
+                &script,
+                &format!(
+                    "#!/bin/sh\nset -eu\ntest \"$#\" = 4\ntest \"$1\" = login\ntest \"$2\" = '{remote}'\ntest \"$3\" = '{expected}'\ntest \"$4\" = synthetic-attic-cli-token\ntest \"$HOME\" = /var/lib/crystal-forge\ntest \"$XDG_CONFIG_HOME\" = /var/lib/crystal-forge/.config\n"
+                ),
+            );
             clear_attic_logged(&remote);
             // Execute an immutable interpreter, not the freshly written file.
             // Concurrent fork/exec can briefly retain a writable descriptor to

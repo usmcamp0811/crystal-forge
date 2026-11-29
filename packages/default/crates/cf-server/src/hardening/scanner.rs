@@ -441,14 +441,9 @@ mod tests {
 
     #[cfg(unix)]
     fn test_script(contents: &str) -> (tempfile::TempDir, std::path::PathBuf) {
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("fake-nix");
-        std::fs::write(&path, format!("#!/bin/sh\n{contents}\n")).unwrap();
-        let mut permissions = std::fs::metadata(&path).unwrap().permissions();
-        permissions.set_mode(0o755);
-        std::fs::set_permissions(&path, permissions).unwrap();
+        crate::test_utils::executable::write_executable(&path, &format!("#!/bin/sh\n{contents}\n"));
         (directory, path)
     }
 

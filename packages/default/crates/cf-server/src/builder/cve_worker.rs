@@ -2115,7 +2115,6 @@ mod tests {
 
     #[tokio::test]
     async fn niks3_basic_materialization_requires_guard_and_child_settings() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("nix");
         let output = dir.path().join("output");
@@ -2139,9 +2138,9 @@ mod tests {
             trusted_public_key: None,
             nix_config_lines: vec![],
         };
-        std::fs::write(
+        crate::test_utils::executable::write_executable(
             &program,
-            r#"#!/bin/sh
+            &r#"#!/bin/sh
 set -eu
 if test "$1" = --extra-experimental-features; then
     printf '%s' '{"cf-netrc-authority":{"value":""}}'; exit 0
@@ -2167,9 +2166,7 @@ test -z "${NIX_CONFIG:-}"; test -z "${NIKS3_AUTH_TOKEN_FILE:-}"
 printf '%s' "${netrc%/*}" > "${0%/*}/credentials"
 touch "$output"
 "#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        );
         assert!(
             copy_path_from_cache_with_program(
                 &source,
@@ -2183,11 +2180,10 @@ touch "$output"
         let credentials = std::fs::read_to_string(dir.path().join("credentials")).unwrap();
         assert!(!std::path::Path::new(&credentials).exists());
         std::fs::remove_file(&output).unwrap();
-        std::fs::write(
+        crate::test_utils::executable::write_executable(
             &program,
-            "#!/bin/sh\ntest \"$1\" = --extra-experimental-features || exit 23\nprintf '%s' '{}'\n",
-        )
-        .unwrap();
+            &"#!/bin/sh\ntest \"$1\" = --extra-experimental-features || exit 23\nprintf '%s' '{}'\n",
+        );
         assert!(
             copy_path_from_cache_with_program(
                 &source,
@@ -2203,7 +2199,6 @@ touch "$output"
 
     #[tokio::test]
     async fn niks3_materialization_uses_read_credentials_and_multiple_signing_keys() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("nix");
         let output = dir.path().join("output");
@@ -2223,9 +2218,9 @@ touch "$output"
         let config = cache_destination_to_config(&destination).unwrap();
         assert!(config.niks3_write_auth.is_none());
         assert!(config.s3_secret_access_key.is_none());
-        std::fs::write(
+        crate::test_utils::executable::write_executable(
             &program,
-            format!(
+            &format!(
                 r#"#!/bin/sh
 set -eu
 test "$1" = copy
@@ -2244,9 +2239,7 @@ touch '{}'
                 dir.path().join("read-url").display(),
                 output.display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        );
         let source = MaterializationSource {
             label: "niks3".into(),
             from_url: "https://read.example".into(),
@@ -2271,9 +2264,9 @@ touch '{}'
         }
         // A timeout must reap the process group before removing TLS files.
         std::fs::remove_file(dir.path().join("read-url")).unwrap();
-        std::fs::write(
+        crate::test_utils::executable::write_executable(
             &program,
-            format!(
+            &format!(
                 r#"#!/bin/sh
 set -eu
 printf '%s' "$NIX_SSL_CERT_FILE" > '{}'
@@ -2281,8 +2274,7 @@ exec sleep 30
 "#,
                 dir.path().join("read-url").display()
             ),
-        )
-        .unwrap();
+        );
         assert!(
             !copy_path_from_cache_with_program(
                 &source,
@@ -2716,8 +2708,6 @@ exec sleep 30
     /// reaches the unchanged scan runner successfully.
     #[tokio::test]
     async fn recorded_derivation_path_restores_when_output_deriver_is_unknown() {
-        use std::os::unix::fs::PermissionsExt;
-
         let Some(pool) = db_test_pool().await else {
             return;
         };
@@ -2728,23 +2718,17 @@ exec sleep 30
         let fake_nix = temp.path().join("nix");
         let fake_nix_store = temp.path().join("nix-store");
         std::fs::write(&output_path, "present output").expect("output fixture");
-        std::fs::write(&fake_nix_store, "#!/bin/sh\nprintf 'unknown-deriver\\n'\n")
-            .expect("fake nix-store");
-        std::fs::write(
+        crate::test_utils::executable::write_executable(
+            &fake_nix_store,
+            &"#!/bin/sh\nprintf 'unknown-deriver\\n'\n",
+        );
+        crate::test_utils::executable::write_executable(
             &fake_nix,
-            format!(
+            &format!(
                 "#!/bin/sh\nfor last do :; done\nprintf '%s\\n' \"$last\" >> '{}'\ntouch \"$last\"\n",
                 copy_log.display()
             ),
-        )
-        .expect("fake nix");
-        for program in [&fake_nix, &fake_nix_store] {
-            let mut permissions = std::fs::metadata(program)
-                .expect("fake program metadata")
-                .permissions();
-            permissions.set_mode(0o700);
-            std::fs::set_permissions(program, permissions).expect("fake program permissions");
-        }
+        );
 
         let deriver_query = TokioCommand::new(&fake_nix_store)
             .args(["--query", "--deriver"])
@@ -2877,39 +2861,28 @@ exec sleep 30
     /// recorded derivation without recopying the path restored first.
     #[tokio::test]
     async fn scan_inputs_restore_independently_across_cache_sources() {
-        use std::os::unix::fs::PermissionsExt;
-
         let temp = tempdir().expect("temporary split-cache directory");
         let output_path = temp.path().join("output");
         let derivation_path = temp.path().join("recorded.drv");
         let copy_log = temp.path().join("copy.log");
         let derivation_cache_nix = temp.path().join("derivation-cache-nix");
         let output_cache_nix = temp.path().join("output-cache-nix");
-        std::fs::write(
+        crate::test_utils::executable::write_executable(
             &derivation_cache_nix,
-            format!(
+            &format!(
                 "#!/bin/sh\nfor last do :; done\nprintf 'derivation %s\\n' \"$last\" >> '{}'\nif [ \"$last\" = '{}' ]; then touch \"$last\"; exit 0; fi\nexit 1\n",
                 copy_log.display(),
                 derivation_path.display()
             ),
-        )
-        .expect("derivation-cache fake nix");
-        std::fs::write(
+        );
+        crate::test_utils::executable::write_executable(
             &output_cache_nix,
-            format!(
+            &format!(
                 "#!/bin/sh\nfor last do :; done\nprintf 'output %s\\n' \"$last\" >> '{}'\nif [ \"$last\" = '{}' ]; then touch \"$last\"; exit 0; fi\nexit 1\n",
                 copy_log.display(),
                 output_path.display()
             ),
-        )
-        .expect("output-cache fake nix");
-        for program in [&derivation_cache_nix, &output_cache_nix] {
-            let mut permissions = std::fs::metadata(program)
-                .expect("fake program metadata")
-                .permissions();
-            permissions.set_mode(0o700);
-            std::fs::set_permissions(program, permissions).expect("fake program permissions");
-        }
+        );
 
         let derivation_source = MaterializationSource {
             label: "derivation-cache".to_string(),
