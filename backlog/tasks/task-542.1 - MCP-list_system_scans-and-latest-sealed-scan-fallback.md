@@ -1,10 +1,10 @@
 ---
 id: TASK-542.1
 title: MCP list_system_scans and latest sealed scan fallback
-status: Review
+status: Done
 assignee: []
 created_date: '2026-11-24T14:39:00Z'
-updated_date: '2026-11-28T02:50:10Z'
+updated_date: '2026-11-29T00:19:36Z'
 labels: []
 dependencies: []
 parent_task_id: TASK-542
@@ -61,7 +61,6 @@ TASK-534.9 (merged).
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
-
 ## Final record (2026-11-27), head 28dedaef2ab64adc4b71c1bfc498c54971c0f756
 
 MR: https://gitlab.com/crystal-forge/crystal-forge/-/merge_requests/356 (targets dev).
@@ -95,4 +94,5 @@ Results at 28dedaef (pipeline 3121240685, child 3121288108, all jobs success):
 - TASK-546: intermittent VM test driver `Bad file descriptor`.
 - TASK-548: core and embedded server builds still compile three shared crates separately.
 
+Merged in MR !356 (6e536fe7). Worktree removed 2026-11-27.
 <!-- SECTION:NOTES:END -->
