@@ -67,6 +67,10 @@ TASK-491 (merged mechanism).
 
 2026-11-24 TASK-542.1 Run D at 4436e869: three fake-executable tests failed together (derivations::cache::publication_signing_tests::selected_publication_key_signs_resolved_root_and_propagates_failure, builder::cve_worker::tests::scan_inputs_restore_independently_across_cache_sources, handlers::api::builders::tests::niks3_probe_failure_never_polls_success_transition), with 'Text file busy (os error 26)', NotFound and 'Failed to spawn nix copy'. The same run had 16 Nix-parser-deadline failures (TASK-526).
 
+2026-11-29 MR !358 pipeline 3127701436, job 18458119284: handlers::api::builders::tests::niks3_probe_failure_never_polls_success_transition failed with Process instead of Network (fake executable spawn failure).
+
+2026-11-29 recurrence on retry: MR !358 pipeline 3127701436, retried component-tests job 18458660792 (runner 59818834, same runner as the first failure 18458119284): niks3_probe_failure_never_polls_success_transition failed again, left Process, right AuthenticationFailed (fake executable did not spawn); 1636 passed, 1 failed. The MR changes only an integration-test file not compiled by this build.
+
 LOCK: OpenCode on vm-agent in /home/mcamp/code/crystal-forge/TASK-543-etxtbsy-test-fixtures
 Selected by the owner on 2026-11-29 (blocks MR !358 component-tests).
 
