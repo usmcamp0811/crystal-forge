@@ -1,8 +1,9 @@
 //! Reads sealed configuration evidence and checks its independent runtime authority.
 //!
-//! Tools: `find_systems`, `list_scan_findings` and `list_system_scans`. All
-//! three need `cves:read` and read in one REPEATABLE READ snapshot that
-//! [`scoped_read`] opens after it rechecks the owner and token.
+//! Tools: `find_systems`, `list_systems`, `list_scan_findings` and
+//! `list_system_scans`. All four need `cves:read` and read in one REPEATABLE
+//! READ snapshot that [`scoped_read`] opens after it rechecks the owner and
+//! token.
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::{DateTime, Utc};
@@ -16,6 +17,7 @@ use crate::api::models::SystemCveInventorySource;
 use crate::auth::authorization::CredentialIdentity;
 use crate::queries::{access_tokens, cve_scans, cves};
 
+use super::compliance_read::{decode_cursor, filter_fingerprint, keyset, next_keyset_cursor};
 use super::tools::{
     MAX_CURSOR_BYTES, Severity, ToolCaller, ToolError, cursor_schema, inventory_error,
     inventory_request, limit_schema, page_limit, parse_arguments, sanitize_description,
@@ -706,6 +708,129 @@ pub(super) async fn list_system_scans(
         "head_commit_hash": head.and_then(|head| head.commit_hash),
         "scans": scans,
         "has_more": has_more,
+        "next_cursor": next_cursor,
+    }))
+}
+
+const LIST_SYSTEMS: &str = "list_systems";
+
+/// Returns the system listing schema.
+pub(super) fn list_systems_schema() -> Value {
+    json!({
+        "type": "object", "additionalProperties": false, "required": [],
+        "properties": {
+            "environment_id": {"type": "string", "format": "uuid",
+                "description": "Environment ID. It must be readable by this token."},
+            "flake_id": {"type": "integer",
+                "description": "Registered flake ID, as returned in system objects."},
+            "name_contains": {"type": "string", "minLength": 1, "maxLength": MAX_NAME_CHARS,
+                "description": "Case-insensitive fragment of the hostname or effective \
+    configuration name."},
+            "cursor": cursor_schema(),
+            "limit": limit_schema(),
+        }
+    })
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ListSystemsArgs {
+    environment_id: Option<Uuid>,
+    flake_id: Option<i32>,
+    name_contains: Option<String>,
+    cursor: Option<String>,
+    limit: Option<i64>,
+}
+
+/// One listed system with the case-folded hostname of its keyset position.
+#[derive(sqlx::FromRow)]
+struct ListedSystem {
+    #[sqlx(flatten)]
+    system: SystemMatch,
+    sort_key: String,
+}
+
+/// Pages the systems in the token's effective environments.
+///
+/// Systems are ordered by case-folded hostname (`C` collation, the
+/// `find_systems` order), then system ID, with the catalog keyset cursor of
+/// [`super::compliance_read`]. Each item is the `find_systems` system object;
+/// inactive systems are included with `is_active` false. No CVE or scan data
+/// is read.
+///
+/// # Errors
+/// - [`ToolError::Forbidden`] when the token or owner no longer grants
+///   `cves:read`.
+/// - [`ToolError::InvalidArguments`] for malformed arguments, an
+///   `environment_id` outside the effective environments, or a cursor that
+///   is malformed or was issued for other filters.
+/// - [`ToolError::Internal`] on a database failure.
+pub(super) async fn list_systems(
+    pool: &PgPool,
+    caller: &ToolCaller,
+    arguments: Value,
+) -> Result<Value, ToolError> {
+    let (mut tx, environments) = scoped_read(pool, caller).await?;
+    let args: ListSystemsArgs = parse_arguments(arguments)?;
+    let limit = page_limit(args.limit)?;
+    // SECURITY: The selector narrows the effective set and never widens it.
+    // Every unreadable ID, existing or not, gives the same argument error, as
+    // in list_remediation_work.
+    if args
+        .environment_id
+        .is_some_and(|id| !environments.contains(&id))
+    {
+        return Err(ToolError::InvalidArguments(
+            "environment_id is not readable by this token".into(),
+        ));
+    }
+    let name = args
+        .name_contains
+        .as_deref()
+        .map(|value| bounded_name(value, "name_contains"))
+        .transpose()?;
+    let environment = args.environment_id.map(|id| id.to_string());
+    let flake = args.flake_id.map(|id| id.to_string());
+    let filter = filter_fingerprint(
+        LIST_SYSTEMS,
+        &[environment.as_deref(), flake.as_deref(), name.as_deref()],
+    );
+    let cursor = args
+        .cursor
+        .as_deref()
+        .map(|value| decode_cursor(value, LIST_SYSTEMS, &filter))
+        .transpose()?;
+    let after = keyset(cursor.as_ref())?;
+
+    let sql = format!(
+        r#"{SCOPED_SYSTEMS} SELECT *, lower(hostname) AS sort_key FROM scoped
+           WHERE ($2::uuid IS NULL OR environment_id=$2)
+             AND ($3::integer IS NULL OR flake_id=$3)
+             AND ($4::text IS NULL OR strpos(lower(hostname),lower($4))>0
+                  OR strpos(lower(configuration_name),lower($4))>0)
+             AND ($5::text IS NULL
+                  OR (lower(hostname) COLLATE "C",system_id) > ($5 COLLATE "C",$6::uuid))
+           ORDER BY lower(hostname) COLLATE "C",system_id LIMIT $7"#,
+    );
+    let mut rows = sqlx::query_as::<_, ListedSystem>(&sql)
+        .bind(&environments)
+        .bind(args.environment_id)
+        .bind(args.flake_id)
+        .bind(name.as_deref())
+        .bind(after.map(|(key, _)| key))
+        .bind(after.map(|(_, id)| id))
+        .bind(limit + 1)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(db_error)?;
+    tx.commit().await.map_err(db_error)?;
+    let next_cursor = next_keyset_cursor(&mut rows, limit, LIST_SYSTEMS, filter, |row| {
+        (row.sort_key.clone(), row.system.system_id)
+    })?;
+    let systems: Vec<&SystemMatch> = rows.iter().map(|row| &row.system).collect();
+    Ok(json!({
+        "systems": systems,
+        "has_more": next_cursor.is_some(),
         "next_cursor": next_cursor,
     }))
 }

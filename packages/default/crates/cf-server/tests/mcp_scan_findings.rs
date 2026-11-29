@@ -1062,6 +1062,94 @@ async fn system_scans_exclude_ineligible_scans_and_page_through_equal_times(pool
     ));
 }
 
+fn hostnames(page: &Value) -> Vec<&str> {
+    page["systems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|system| system["hostname"].as_str().unwrap())
+        .collect()
+}
+
+#[sqlx::test]
+async fn list_systems_is_scoped_filtered_and_paged(pool: PgPool) {
+    let env = environment(&pool, "visible").await;
+    let other_env = environment(&pool, "hidden").await;
+    let repo = flake(&pool, "fmf").await;
+    let other_repo = flake(&pool, "campground").await;
+    for (hostname, flake, environment) in [
+        ("lan-alpha", repo, env),
+        ("LAN_beta", other_repo, env),
+        ("campground", repo, env),
+        ("a%b", repo, env),
+        ("hidden-lan", repo, other_env),
+    ] {
+        host(&pool, flake, environment, hostname).await;
+    }
+    let (caller, _) = issue(&pool, AuthRole::Viewer, env, "cves:read").await;
+    let list = |args: Value| {
+        let pool = pool.clone();
+        let caller = caller.clone();
+        async move { call_tool(&pool, &caller, "list_systems", args).await }
+    };
+
+    // C collation on lower(hostname): '%' < 'c' < 'lan-' < 'lan_'.
+    let all = list(json!({})).await.unwrap();
+    assert_eq!(
+        hostnames(&all),
+        ["a%b", "campground", "lan-alpha", "LAN_beta"]
+    );
+    assert_eq!(all["systems"][0]["configuration_name"], "Shared_Config");
+    assert_eq!(all["systems"][0]["environment"]["id"], json!(env));
+    assert_eq!(all["has_more"], false);
+    let lan = list(json!({"name_contains":"LAN"})).await.unwrap();
+    assert_eq!(hostnames(&lan), ["lan-alpha", "LAN_beta"]);
+    let by_config = list(json!({"name_contains":"shared_config"}))
+        .await
+        .unwrap();
+    assert_eq!(hostnames(&by_config).len(), 4);
+    let literal = list(json!({"name_contains":"%"})).await.unwrap();
+    assert_eq!(hostnames(&literal), ["a%b"]);
+    let by_flake = list(json!({"flake_id":other_repo})).await.unwrap();
+    assert_eq!(hostnames(&by_flake), ["LAN_beta"]);
+    let no_flake = list(json!({"flake_id":0})).await.unwrap();
+    assert_eq!(no_flake["systems"], json!([]));
+    let by_env = list(json!({"environment_id":env,"flake_id":repo}))
+        .await
+        .unwrap();
+    assert_eq!(hostnames(&by_env), ["a%b", "campground", "lan-alpha"]);
+
+    let first = list(json!({"limit":3})).await.unwrap();
+    assert_eq!(hostnames(&first), ["a%b", "campground", "lan-alpha"]);
+    assert_eq!(first["has_more"], true);
+    let cursor = first["next_cursor"].as_str().unwrap().to_owned();
+    let rest = list(json!({"limit":3,"cursor":cursor})).await.unwrap();
+    assert_eq!(hostnames(&rest), ["LAN_beta"]);
+    assert!(rest["next_cursor"].is_null());
+
+    for args in [
+        json!({"environment_id":other_env}),
+        json!({"environment_id":Uuid::new_v4()}),
+        json!({"name_contains":"lan","cursor":cursor}),
+        json!({"cursor":"malformed"}),
+        json!({"name_contains":"   "}),
+        json!({"hostname":"lan"}),
+    ] {
+        assert!(
+            matches!(
+                list(args.clone()).await,
+                Err(ToolError::InvalidArguments(_))
+            ),
+            "{args}"
+        );
+    }
+    let (poams_only, _) = issue(&pool, AuthRole::Viewer, env, "poams:read").await;
+    assert!(matches!(
+        call_tool(&pool, &poams_only, "list_systems", json!({})).await,
+        Err(ToolError::Forbidden(_))
+    ));
+}
+
 async fn rpc(app: &Router, secret: &str, name: &str, args: Value) -> Value {
     let request = Request::post("/mcp")
         .header("authorization", format!("Bearer {secret}"))

@@ -283,6 +283,7 @@ effective set gives empty lists and `not_found` for single resources.
 | Tool | Scopes | Inputs | Output | Limits and rules |
 | --- | --- | --- | --- | --- |
 | `find_systems` | `cves:read` | `query` (required, 1 to 200 characters), `limit` | `systems`, `has_more` | Matches the whole hostname or effective configuration name without regard to case. Orders matches by case-folded hostname, then system ID. `has_more` indicates truncation; there is no discovery cursor. |
+| `list_systems` | `cves:read` | `environment_id`, `flake_id`, `name_contains` (1 to 200 characters), `limit`, `cursor`; all optional | `systems`, `has_more`, `next_cursor` | Pages every system in the effective environments, inactive systems included, in the `find_systems` order. `environment_id` outside the effective set gives `invalid_arguments`. `name_contains` matches a literal fragment of the hostname or effective configuration name without regard to case. The cursor is bound to the three filters. |
 | `list_scan_findings` | `cves:read` | `system_id` (required), `scan_id`, `severity`, `package` (exact, case-sensitive canonical package name, 1 to 200 characters), `limit`, `cursor` | `system`, `selection`, `evidence_kind`, `evidence_representation`, `is_runtime_authoritative`, `read_only`, `state`, `head`, `scan_request_target`, `attempt`, `latest_sealed_scan`, `provenance`, `counts`, `findings`, `has_more`, `next_cursor` | Defaults to the registered configuration at flake HEAD. An explicit `scan_id` selects only that sealed scan if it belongs to the registered flake and configuration. |
 | `list_system_scans` | `cves:read` | `system_id` (required), `commit` (full hash or a prefix of 7 to 40 hex digits, any letter case), `limit`, `cursor` | `system`, `evidence_kind` (`configuration_scan`), `head_commit_hash`, `scans` (`scan_id`, `commit_id`, `commit_hash`, `derivation_id`, `completed_at`, `scanner`, `counts`, `is_head`, `is_runtime_authoritative`), `has_more`, `next_cursor` | Lists sealed scans of the registered flake and configuration, newest first by completion time, then scan ID. Every listed `scan_id` is accepted by `list_scan_findings`. Failed and pending scans are not listed. |
 | `list_remediation_work` | `cves:read`; `include_poams=true` also needs `poams:read` | `environment_ids` (optional UUID array), `severity` (optional array of `critical`, `high`, `medium`, `low`, `unknown`), `limit`, `cursor`, `include_poams` (default `false`) | `items`: `system_id`, `hostname`, `environment_id`, `environment_name`, `cve_id`, `package_name`, `installed_version`, `fixed_version`, `severity`, `evidence_authority` (`exact_current_scan`), `scan_id`, `scan_completed_at`, and `poam` (`id`, `human_id`, `title`, `status`, or null) only with `include_poams`; `next_cursor` | One item per system, CVE and package from `view_current_exact_cve_occurrences`, filtered by the effective environments in SQL. Ordered by CVE, package, system ID. An `environment_ids` entry outside the effective set gives `invalid_arguments`; the selector never widens the set. No totals. |
@@ -305,8 +306,8 @@ the two cases apart.
 
 ### Configuration scan inventory
 
-`find_systems`, `list_scan_findings` and `list_system_scans` use one read-only
-database snapshot per call. They recheck the active token, owner, memberships and environments in
+`find_systems`, `list_systems`, `list_scan_findings` and `list_system_scans`
+use one read-only database snapshot per call. They recheck the active token, owner, memberships and environments in
 that snapshot. The recheck can narrow the admitted scope but cannot widen it.
 The system objects contain `system_id`, `hostname`, `configuration_name`,
 `flake_id`, `environment` (`id` as UUID, `name`), `management_mode`, and

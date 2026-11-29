@@ -83,6 +83,7 @@ const VERIFY_POAM: &str = "verify_poam";
 const FIND_SYSTEMS: &str = "find_systems";
 const LIST_SCAN_FINDINGS: &str = "list_scan_findings";
 const LIST_SYSTEM_SCANS: &str = "list_system_scans";
+const LIST_SYSTEMS: &str = "list_systems";
 
 /// Returns whether a tool changes state. The transport audits a denied call of
 /// such a tool as `mcp_write_denied`.
@@ -186,7 +187,7 @@ impl std::fmt::Display for ToolError {
     }
 }
 
-static TOOLS: [ToolDef; 25] = [
+static TOOLS: [ToolDef; 26] = [
     ToolDef {
         name: FIND_SYSTEMS,
         title: "Find systems",
@@ -194,6 +195,17 @@ static TOOLS: [ToolDef; 25] = [
 case-insensitively, within the token's readable environments. Multiple systems may match.",
         required_scopes: &["cves:read"],
         input_schema: super::scan_inventory::find_systems_schema,
+    },
+    ToolDef {
+        name: LIST_SYSTEMS,
+        title: "List systems",
+        description: "Pages the systems in the token's readable environments, ordered by \
+hostname. Optional filters: environment_id (must be readable), flake_id, and name_contains (a \
+case-insensitive fragment of the hostname or configuration name). Each system has its ID, \
+configuration name, flake_id, environment, management_mode and is_active. Use a system_id \
+with list_system_scans or list_scan_findings.",
+        required_scopes: &["cves:read"],
+        input_schema: super::scan_inventory::list_systems_schema,
     },
     ToolDef {
         name: LIST_SCAN_FINDINGS,
@@ -656,6 +668,7 @@ pub async fn call_tool(
         LIST_SYSTEM_SCANS => {
             return super::scan_inventory::list_system_scans(pool, caller, arguments).await;
         }
+        LIST_SYSTEMS => return super::scan_inventory::list_systems(pool, caller, arguments).await,
         _ => {}
     }
     let effective = effective_environments(pool, caller, tool.required_scopes).await?;

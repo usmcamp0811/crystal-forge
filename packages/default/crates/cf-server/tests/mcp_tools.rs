@@ -393,6 +393,7 @@ fn visible_tools_follow_granted_scopes() {
         names(CVES),
         [
             "find_systems",
+            "list_systems",
             "list_scan_findings",
             "list_system_scans",
             "list_remediation_work",
@@ -404,6 +405,7 @@ fn visible_tools_follow_granted_scopes() {
         names(CVES_PROVENANCE),
         [
             "find_systems",
+            "list_systems",
             "list_scan_findings",
             "list_system_scans",
             "list_remediation_work",

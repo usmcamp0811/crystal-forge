@@ -269,14 +269,15 @@ fn is_mutable(publication_state: &str) -> bool {
 
 /// Continues a catalog list after a position.
 ///
-/// SECURITY: The cursor is an unsigned position hint, not authority. The
-/// catalog is global, so a forged position can only skip rows. `filter`
+/// SECURITY: The cursor is an unsigned position hint, not authority. A forged
+/// position can only skip rows: the catalog is global, and `list_systems`
+/// (which reuses this cursor) filters every page by the caller's scope. `filter`
 /// binds the cursor to its tool and filter arguments. Lineage lists use the
 /// keyset `(after_name, after_id)`; framework and requirement lists use
 /// `offset`, so rows inserted between pages can shift those pages.
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct CatalogCursor {
+pub(super) struct CatalogCursor {
     tool: String,
     filter: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -289,7 +290,7 @@ struct CatalogCursor {
 
 /// Fingerprints a tool and its filter arguments. Each part is
 /// length-prefixed, so different filter values never share a fingerprint.
-fn filter_fingerprint(tool: &str, parts: &[Option<&str>]) -> String {
+pub(super) fn filter_fingerprint(tool: &str, parts: &[Option<&str>]) -> String {
     let mut digest = Sha256::new();
     digest.update(tool);
     for part in parts {
@@ -309,7 +310,11 @@ fn invalid_cursor() -> ToolError {
     ToolError::InvalidArguments("cursor is invalid".into())
 }
 
-fn decode_cursor(value: &str, tool: &str, fingerprint: &str) -> Result<CatalogCursor, ToolError> {
+pub(super) fn decode_cursor(
+    value: &str,
+    tool: &str,
+    fingerprint: &str,
+) -> Result<CatalogCursor, ToolError> {
     if value.is_empty() || value.len() > MAX_CURSOR_BYTES {
         return Err(invalid_cursor());
     }
@@ -332,7 +337,7 @@ fn encode_cursor(cursor: &CatalogCursor) -> Result<String, ToolError> {
 }
 
 /// Returns the keyset position of a lineage cursor.
-fn keyset(cursor: Option<&CatalogCursor>) -> Result<Option<(&str, Uuid)>, ToolError> {
+pub(super) fn keyset(cursor: Option<&CatalogCursor>) -> Result<Option<(&str, Uuid)>, ToolError> {
     match cursor {
         None => Ok(None),
         Some(cursor) => match (cursor.after_name.as_deref(), cursor.after_id) {
@@ -355,7 +360,7 @@ fn offset(cursor: Option<&CatalogCursor>) -> Result<i64, ToolError> {
 
 /// Cuts `rows` (fetched with `limit + 1`) to `limit` and returns the keyset
 /// cursor of the next page when a further row exists.
-fn next_keyset_cursor<T>(
+pub(super) fn next_keyset_cursor<T>(
     rows: &mut Vec<T>,
     limit: i64,
     tool: &str,
