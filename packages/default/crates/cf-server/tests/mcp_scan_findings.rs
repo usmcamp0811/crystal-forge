@@ -42,13 +42,13 @@ fn config() -> ServerConfig {
 }
 
 async fn issue(pool: &PgPool, role: AuthRole, env: Uuid, scope: &str) -> (ToolCaller, String) {
-    issue_scopes(pool, role, env, &[scope]).await
+    issue_scopes(pool, role, &[env], &[scope]).await
 }
 
 async fn issue_scopes(
     pool: &PgPool,
     role: AuthRole,
-    env: Uuid,
+    envs: &[Uuid],
     scopes: &[&str],
 ) -> (ToolCaller, String) {
     let user = insert_user(pool, &format!("{}@example.invalid", Uuid::new_v4()), None)
@@ -56,16 +56,18 @@ async fn issue_scopes(
         .unwrap();
     sync_user_role(pool, user.id, role).await.unwrap();
     if role != AuthRole::Admin {
-        insert_user_environment_membership(pool, user.id, env)
-            .await
-            .unwrap();
+        for env in envs {
+            insert_user_environment_membership(pool, user.id, *env)
+                .await
+                .unwrap();
+        }
     }
     let settings = AccessTokenSettings::from_server_config(&config(), 86_400);
     let request = CreateAccessTokenRequest {
         name: Some("Scan inventory test".into()),
         audience: Some("mcp".into()),
         expires_in_days: Some(30),
-        environment_ids: Some(vec![env.to_string()]),
+        environment_ids: Some(envs.iter().map(Uuid::to_string).collect()),
         scopes: Some(scopes.iter().map(|scope| (*scope).to_owned()).collect()),
         confirm_production_write: None,
     };
@@ -1073,64 +1075,184 @@ fn hostnames(page: &Value) -> Vec<&str> {
 
 #[sqlx::test]
 async fn list_systems_is_scoped_filtered_and_paged(pool: PgPool) {
-    let env = environment(&pool, "visible").await;
-    let other_env = environment(&pool, "hidden").await;
+    let env_a = environment(&pool, "visible-a").await;
+    let env_b = environment(&pool, "visible-b").await;
+    let hidden_env = environment(&pool, "hidden").await;
     let repo = flake(&pool, "fmf").await;
     let other_repo = flake(&pool, "campground").await;
+    let mut ids = std::collections::HashMap::new();
+    // Hostnames are unique but case-sensitive, so `node-tie` and `NODE-TIE`
+    // share the case-folded sort key and are ordered by system ID.
     for (hostname, flake, environment) in [
-        ("lan-alpha", repo, env),
-        ("LAN_beta", other_repo, env),
-        ("campground", repo, env),
-        ("a%b", repo, env),
-        ("hidden-lan", repo, other_env),
+        ("lan-alpha", repo, env_a),
+        ("LAN_beta", other_repo, env_a),
+        ("a%b", repo, env_a),
+        ("node-tie", repo, env_a),
+        ("NODE-TIE", repo, env_a),
+        ("web_1", repo, env_a),
+        ("plain-1", repo, env_a),
+        ("campground", repo, env_b),
+        ("webx1", repo, env_b),
+        ("plain-2", repo, env_b),
+        ("hidden-lan", repo, hidden_env),
     ] {
-        host(&pool, flake, environment, hostname).await;
+        ids.insert(hostname, host(&pool, flake, environment, hostname).await);
     }
-    let (caller, _) = issue(&pool, AuthRole::Viewer, env, "cves:read").await;
+    for (hostname, configuration) in [("plain-1", "edge_x"), ("plain-2", "edgeyx")] {
+        sqlx::query("UPDATE systems SET system_configuration_name=$2 WHERE id=$1")
+            .bind(ids[hostname])
+            .bind(configuration)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE systems SET is_active=false WHERE id=$1")
+        .bind(ids["campground"])
+        .execute(&pool)
+        .await
+        .unwrap();
+    // The token reads environments A and B, not the hidden one.
+    let (caller, _) = issue_scopes(&pool, AuthRole::Viewer, &[env_a, env_b], &["cves:read"]).await;
     let list = |args: Value| {
         let pool = pool.clone();
         let caller = caller.clone();
         async move { call_tool(&pool, &caller, "list_systems", args).await }
     };
+    let system_ids = |page: &Value| -> Vec<Value> {
+        page["systems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|system| system["system_id"].clone())
+            .collect()
+    };
 
-    // C collation on lower(hostname): '%' < 'c' < 'lan-' < 'lan_'.
+    // C collation on lower(hostname): '%' < 'c' < 'lan-' < 'lan_' < 'n' <
+    // 'p' < 'web_' < 'webx'. The tie is ordered by system ID.
+    let (tie_low, tie_high) = {
+        let mut tie = [ids["node-tie"], ids["NODE-TIE"]];
+        tie.sort();
+        (json!(tie[0]), json!(tie[1]))
+    };
     let all = list(json!({})).await.unwrap();
+    let names = hostnames(&all);
+    assert_eq!(names.len(), 10, "{names:?}");
     assert_eq!(
-        hostnames(&all),
-        ["a%b", "campground", "lan-alpha", "LAN_beta"]
+        [&names[..4], &names[6..]].concat(),
+        [
+            "a%b",
+            "campground",
+            "lan-alpha",
+            "LAN_beta",
+            "plain-1",
+            "plain-2",
+            "web_1",
+            "webx1"
+        ]
     );
-    assert_eq!(all["systems"][0]["configuration_name"], "Shared_Config");
-    assert_eq!(all["systems"][0]["environment"]["id"], json!(env));
+    assert_eq!(system_ids(&all)[4..6], [tie_low.clone(), tie_high.clone()]);
+    assert!(!names.contains(&"hidden-lan"));
     assert_eq!(all["has_more"], false);
-    let lan = list(json!({"name_contains":"LAN"})).await.unwrap();
-    assert_eq!(hostnames(&lan), ["lan-alpha", "LAN_beta"]);
+    for system in all["systems"].as_array().unwrap() {
+        let inactive = system["hostname"] == "campground";
+        assert_eq!(system["is_active"], json!(!inactive), "{system}");
+    }
+
+    // The environment selector narrows within the readable set; together the
+    // two readable environments give the unfiltered listing.
+    let only_a = list(json!({"environment_id":env_a})).await.unwrap();
+    let only_b = list(json!({"environment_id":env_b})).await.unwrap();
+    assert_eq!(hostnames(&only_b), ["campground", "plain-2", "webx1"]);
+    assert_eq!(hostnames(&only_a).len(), 7);
+    assert!(
+        only_a["systems"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s["environment"]["id"] == json!(env_a))
+    );
+    let mut union = [system_ids(&only_a), system_ids(&only_b)].concat();
+    let mut every = system_ids(&all);
+    union.sort_by_key(|id| id.to_string());
+    every.sort_by_key(|id| id.to_string());
+    assert_eq!(union, every);
+
+    // Literal matching: each wildcard reading of `_` or `%` would also match
+    // the control (`webx1`, `edgeyx`, `lan-alpha`, every hostname).
+    let underscore_host = list(json!({"name_contains":"web_"})).await.unwrap();
+    assert_eq!(hostnames(&underscore_host), ["web_1"]);
+    let underscore_config = list(json!({"name_contains":"EDGE_X"})).await.unwrap();
+    assert_eq!(hostnames(&underscore_config), ["plain-1"]);
+    let underscore_mixed = list(json!({"name_contains":"lan_"})).await.unwrap();
+    assert_eq!(hostnames(&underscore_mixed), ["LAN_beta"]);
+    let percent = list(json!({"name_contains":"%"})).await.unwrap();
+    assert_eq!(hostnames(&percent), ["a%b"]);
     let by_config = list(json!({"name_contains":"shared_config"}))
         .await
         .unwrap();
-    assert_eq!(hostnames(&by_config).len(), 4);
-    let literal = list(json!({"name_contains":"%"})).await.unwrap();
-    assert_eq!(hostnames(&literal), ["a%b"]);
+    assert_eq!(hostnames(&by_config).len(), 8);
     let by_flake = list(json!({"flake_id":other_repo})).await.unwrap();
     assert_eq!(hostnames(&by_flake), ["LAN_beta"]);
     let no_flake = list(json!({"flake_id":0})).await.unwrap();
     assert_eq!(no_flake["systems"], json!([]));
-    let by_env = list(json!({"environment_id":env,"flake_id":repo}))
-        .await
-        .unwrap();
-    assert_eq!(hostnames(&by_env), ["a%b", "campground", "lan-alpha"]);
 
-    let first = list(json!({"limit":3})).await.unwrap();
-    assert_eq!(hostnames(&first), ["a%b", "campground", "lan-alpha"]);
-    assert_eq!(first["has_more"], true);
-    let cursor = first["next_cursor"].as_str().unwrap().to_owned();
-    let rest = list(json!({"limit":3,"cursor":cursor})).await.unwrap();
-    assert_eq!(hostnames(&rest), ["LAN_beta"]);
-    assert!(rest["next_cursor"].is_null());
+    // Pages of five put the boundary between the two tied hostnames; the
+    // pages together are the full listing without loss or duplication.
+    let mut paged = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let mut args = json!({"limit":5});
+        if let Some(cursor) = &cursor {
+            args["cursor"] = json!(cursor);
+        }
+        let page = list(args).await.unwrap();
+        paged.extend(system_ids(&page));
+        match page["next_cursor"].as_str() {
+            Some(next) => cursor = Some(next.to_owned()),
+            None => break,
+        }
+    }
+    assert_eq!(paged, system_ids(&all));
+    let first = list(json!({"limit":5})).await.unwrap();
+    assert_eq!(system_ids(&first).last(), Some(&tie_low));
+
+    // A cursor is bound to every filter.
+    let filters = json!({"environment_id":env_a,"flake_id":repo,"name_contains":"a","limit":1});
+    let page = list(filters.clone()).await.unwrap();
+    let bound = page["next_cursor"].as_str().unwrap().to_owned();
+    let mut same = filters.clone();
+    same["cursor"] = json!(bound);
+    assert!(list(same).await.is_ok());
+    for (key, value) in [
+        ("environment_id", json!(env_b)),
+        ("flake_id", json!(other_repo)),
+        ("name_contains", json!("b")),
+    ] {
+        let mut changed = filters.clone();
+        changed[key] = value;
+        changed["cursor"] = json!(bound);
+        assert!(
+            matches!(
+                list(changed.clone()).await,
+                Err(ToolError::InvalidArguments(_))
+            ),
+            "{changed}"
+        );
+        let mut dropped = filters.clone();
+        dropped.as_object_mut().unwrap().remove(key);
+        dropped["cursor"] = json!(bound);
+        assert!(
+            matches!(
+                list(dropped.clone()).await,
+                Err(ToolError::InvalidArguments(_))
+            ),
+            "{dropped}"
+        );
+    }
 
     for args in [
-        json!({"environment_id":other_env}),
+        json!({"environment_id":hidden_env}),
         json!({"environment_id":Uuid::new_v4()}),
-        json!({"name_contains":"lan","cursor":cursor}),
         json!({"cursor":"malformed"}),
         json!({"name_contains":"   "}),
         json!({"hostname":"lan"}),
@@ -1143,7 +1265,7 @@ async fn list_systems_is_scoped_filtered_and_paged(pool: PgPool) {
             "{args}"
         );
     }
-    let (poams_only, _) = issue(&pool, AuthRole::Viewer, env, "poams:read").await;
+    let (poams_only, _) = issue(&pool, AuthRole::Viewer, env_a, "poams:read").await;
     assert!(matches!(
         call_tool(&pool, &poams_only, "list_systems", json!({})).await,
         Err(ToolError::Forbidden(_))
@@ -1234,6 +1356,40 @@ async fn http_discovery_and_findings_enforce_scope_and_current_environment(pool:
         hostname["structuredContent"]["systems"][0]["system_id"],
         json!(first)
     );
+    // list_systems through the production transport: the hidden environment's
+    // system is absent, and a returned ID works with list_system_scans.
+    let listed = rpc(&app, &secret, "list_systems", json!({})).await;
+    assert_ne!(listed["isError"], true, "{listed}");
+    let listed_hosts: Vec<_> = listed["structuredContent"]["systems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|system| system["hostname"].clone())
+        .collect();
+    assert_eq!(listed_hosts, [json!("Host-A"), json!("Host-B")]);
+    let listed_id = listed["structuredContent"]["systems"][0]["system_id"].clone();
+    assert_eq!(listed_id, json!(first));
+    let history = rpc(
+        &app,
+        &secret,
+        "list_system_scans",
+        json!({"system_id":listed_id}),
+    )
+    .await;
+    assert_ne!(history["isError"], true, "{history}");
+    assert_eq!(
+        history["structuredContent"]["system"]["system_id"],
+        json!(first)
+    );
+    assert_eq!(history["structuredContent"]["scans"], json!([]));
+    let outside = rpc(
+        &app,
+        &secret,
+        "list_systems",
+        json!({"environment_id":other}),
+    )
+    .await;
+    assert_eq!(outside["isError"], true);
     let success = rpc(
         &app,
         &secret,
@@ -1404,7 +1560,7 @@ async fn http_head_plan_keeps_its_baseline_and_requires_mcp_runtime_handoff(pool
     let (writer, progress_token) = issue_scopes(
         &pool,
         AuthRole::Operator,
-        env,
+        &[env],
         &["cves:read", "poams:read", "poams:write", "poams:verify"],
     )
     .await;
@@ -1742,7 +1898,7 @@ async fn http_head_plan_create_is_scoped_and_deduplicates_concurrent_requests(po
     let (_, outside) = issue_scopes(
         &pool,
         AuthRole::Admin,
-        other,
+        &[other],
         &["poams:create", "poams:read", "poams:write", "poams:verify"],
     )
     .await;
