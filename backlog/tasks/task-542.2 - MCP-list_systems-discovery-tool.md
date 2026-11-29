@@ -44,7 +44,7 @@ cf-server mcp/scan_inventory.rs, mcp/tools.rs, mcp/mod.rs, MCP tests, docs/knowl
 Low. Additive read tool.
 
 ## Dependencies
-TASK-542.1 (stacked on MR !356).
+TASK-542.1 (merged in MR !356).
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
