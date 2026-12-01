@@ -6,7 +6,7 @@ title: >-
 status: Review
 assignee: []
 created_date: '2026-11-24T18:10:00Z'
-updated_date: '2026-11-29T06:11:01Z'
+updated_date: '2026-12-01T04:19:12Z'
 labels:
   - testing
 dependencies: []
@@ -82,4 +82,7 @@ Stress, build farm (one-off derivation, not committed): each library test binary
 
 CI pipeline 3128007992 at 4edf4c1c: success, all jobs and child 3128012487. component-tests: core library 1637 passed; cf-agent 45+14+1 and cf-builder 100+34+2 test results in integration-pipeline. database-tests, database-launcher-tests, complexity-check and all 5 scenarios passed.
 MR: https://gitlab.com/crystal-forge/crystal-forge/-/merge_requests/359
+
+## Final verification at e46bde9f (2026-12-01)
+Pipeline 3135506480: success, all jobs and child 3135508192. The previous head's pipeline 3128206175 failed only in the discovery test timing assertion, fixed separately as TASK-550 (commit 4a8ffd3d). docs-site-check retry passed after the owner expanded reckless's Nix dataset (first attempt: Disk quota exceeded).
 <!-- SECTION:NOTES:END -->
