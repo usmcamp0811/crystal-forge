@@ -4,6 +4,7 @@ title: Discovery runtime test asserts an undocumented 10-second warm-discovery b
 status: Review
 assignee: []
 created_date: '2026-12-01T01:53:40Z'
+updated_date: '2026-12-01T04:19:08Z'
 labels:
   - testing
 dependencies: []
@@ -33,7 +34,13 @@ TASK-484 (fixture origin), TASK-543 (MR !359, where it blocked).
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The undocumented warm-discovery wall-clock assertion is removed and no other assertion changes
-- [ ] #2 Cache reuse is shown correct with request counters under idle and loaded runs
-- [ ] #3 The MR !359 pipeline passes at its latest head
+- [x] #1 The undocumented warm-discovery wall-clock assertion is removed and no other assertion changes
+- [x] #2 Cache reuse is shown correct with request counters under idle and loaded runs
+- [x] #3 The MR !359 pipeline passes at its latest head
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Pipeline 3135506480 at e46bde9f: success (child 3135508192 success). component-tests discovery: historical 60.042 s timeout, cold 65.052 s, warm 0.022 s, request counters unchanged (asserted). Local runs of the committed discovery.sh: idle exit 0 (cold 65.112 s, warm 0.072 s); under stress-ng load exit 0 (cold 65.345 s, warm 1.023 s). docs-site-check first attempt (job 18511955847) failed with 'Disk quota exceeded' on runner reckless after the browser test passed; the owner expanded the Nix dataset and the retry (job 18512863572) passed.
+<!-- SECTION:NOTES:END -->
