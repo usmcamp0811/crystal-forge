@@ -103,7 +103,15 @@
         CF_IT_BODY = "${script}"
         exec(open("${driverPrelude}").read())
       '';
-    }).overrideTestDerivation (_: {preferLocalBuild = true;});
+    }).overrideTestDerivation (_: {
+      preferLocalBuild = true;
+      # A run output also exists when its scenario failed (it records the
+      # failure as evidence). Never download one from a binary cache: a cached
+      # failure makes every retry fail without running the VM (TASK-551).
+      # The run hash changes with each commit (meta.sourceRevision), so this
+      # costs no reuse across commits.
+      allowSubstitutes = false;
+    });
   in
     assert lib.assertMsg (unknownRoles == [])
     "cf-it ${owner}/${name}: unknown role(s) ${toString unknownRoles}; allowed: ${toString roleNames}";
