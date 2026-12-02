@@ -6,7 +6,7 @@ title: >-
 status: Review
 assignee: []
 created_date: '2026-11-24T18:10:00Z'
-updated_date: '2026-12-01T04:19:12Z'
+updated_date: '2026-12-02T02:40:14Z'
 labels:
   - testing
 dependencies: []
@@ -85,4 +85,6 @@ MR: https://gitlab.com/crystal-forge/crystal-forge/-/merge_requests/359
 
 ## Final verification at e46bde9f (2026-12-01)
 Pipeline 3135506480: success, all jobs and child 3135508192. The previous head's pipeline 3128206175 failed only in the discovery test timing assertion, fixed separately as TASK-550 (commit 4a8ffd3d). docs-site-check retry passed after the owner expanded reckless's Nix dataset (first attempt: Disk quota exceeded).
+
+2026-12-02: pipeline 3135838484 at dd7e868e failed only integration-delivery/delivery-lifecycle (evaluator capacity error after a slow controller boot; not related to this MR). Its retry reused the failed run cached in Niks3 (TASK-551). Underlying failure tracked as TASK-552. New commit pushed so the scenario runs fresh.
 <!-- SECTION:NOTES:END -->
