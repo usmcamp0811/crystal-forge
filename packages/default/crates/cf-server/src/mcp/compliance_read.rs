@@ -337,11 +337,17 @@ fn encode_cursor(cursor: &CatalogCursor) -> Result<String, ToolError> {
 }
 
 /// Returns the keyset position of a lineage cursor.
+///
+/// # Errors
+/// Returns [`ToolError::InvalidArguments`] unless the cursor has both
+/// `after_name` and `after_id` and no `offset`. Also rejects an `after_name`
+/// that contains NUL: PostgreSQL `text` cannot store NUL, so binding it would
+/// fail as a database error instead of an argument error.
 pub(super) fn keyset(cursor: Option<&CatalogCursor>) -> Result<Option<(&str, Uuid)>, ToolError> {
     match cursor {
         None => Ok(None),
-        Some(cursor) => match (cursor.after_name.as_deref(), cursor.after_id) {
-            (Some(name), Some(id)) => Ok(Some((name, id))),
+        Some(cursor) => match (cursor.after_name.as_deref(), cursor.after_id, cursor.offset) {
+            (Some(name), Some(id), None) if !name.contains('\0') => Ok(Some((name, id))),
             _ => Err(invalid_cursor()),
         },
     }
@@ -1363,6 +1369,35 @@ mod tests {
         assert!(decode_cursor(&encoded, LIST_COMPLIANCE_BUNDLES, &fingerprint).is_err());
         assert!(decode_cursor(&encoded, LIST_COMPLIANCE_POLICIES, "other").is_err());
         assert!(decode_cursor("!!", LIST_COMPLIANCE_POLICIES, &fingerprint).is_err());
+    }
+
+    #[test]
+    fn keyset_rejects_structurally_invalid_positions() {
+        let cursor = |after_name: Option<&str>, after_id, offset| CatalogCursor {
+            tool: LIST_COMPLIANCE_POLICIES.into(),
+            filter: String::new(),
+            after_name: after_name.map(str::to_owned),
+            after_id,
+            offset,
+        };
+        let id = Some(Uuid::nil());
+        for bad in [
+            cursor(Some("a\0b"), id, None),
+            cursor(Some("\0"), id, None),
+            cursor(Some("a"), id, Some(0)),
+            cursor(Some("a"), None, None),
+            cursor(None, id, None),
+            cursor(None, None, Some(0)),
+        ] {
+            assert!(
+                matches!(keyset(Some(&bad)), Err(ToolError::InvalidArguments(_))),
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            keyset(Some(&cursor(Some(""), id, None))).unwrap(),
+            Some(("", Uuid::nil()))
+        );
     }
 
     #[test]

@@ -296,7 +296,9 @@ Collections default to 25 items. `limit` accepts 1 to 100; other values give
 `list_remediation_work` cursor is bound to the tool, `environment_ids` and
 `severity`. A `get_system_security_context` cursor is bound to the system, the
 evidence source and the filters. A cursor reused with other filters gives
-`invalid_arguments`. A cursor never grants access: each page is filtered by the
+`invalid_arguments`. A malformed or altered cursor also gives
+`invalid_arguments`, including a keyset position with a NUL character, which
+PostgreSQL text cannot store. A cursor never grants access: each page is filtered by the
 effective environments of its own call. Unknown argument fields give
 `invalid_arguments`.
 

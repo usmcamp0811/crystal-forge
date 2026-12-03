@@ -9,6 +9,7 @@ use axum::{
     http::{Request, StatusCode},
     routing::{get, post},
 };
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::Utc;
 use crystal_forge::{
     api::models::CreateAccessTokenRequest,
@@ -1250,6 +1251,30 @@ async fn list_systems_is_scoped_filtered_and_paged(pool: PgPool) {
         );
     }
 
+    // A forged position that PostgreSQL cannot bind (NUL in text), or that
+    // mixes the keyset and offset forms, is an argument error, not a database
+    // error.
+    let forged = |edit: fn(&mut Value)| {
+        let mut position: Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(&bound).unwrap()).unwrap();
+        edit(&mut position);
+        let mut args = filters.clone();
+        args["cursor"] = json!(URL_SAFE_NO_PAD.encode(position.to_string()));
+        args
+    };
+    for args in [
+        forged(|position| position["after_name"] = json!("a\u{0}")),
+        forged(|position| position["offset"] = json!(0)),
+    ] {
+        assert!(
+            matches!(
+                list(args.clone()).await,
+                Err(ToolError::InvalidArguments(_))
+            ),
+            "{args}"
+        );
+    }
+
     for args in [
         json!({"environment_id":hidden_env}),
         json!({"environment_id":Uuid::new_v4()}),
@@ -1270,6 +1295,108 @@ async fn list_systems_is_scoped_filtered_and_paged(pool: PgPool) {
         call_tool(&pool, &poams_only, "list_systems", json!({})).await,
         Err(ToolError::Forbidden(_))
     ));
+
+    // Authorization is rechecked on every page. A cursor holds only a
+    // position, so it can neither keep nor widen access.
+    let next = |page: Value| page["next_cursor"].as_str().unwrap().to_owned();
+
+    // A cursor from a token that also reads the hidden environment stops just
+    // before `hidden-lan`. This token continues from it without `hidden-lan`.
+    let (wide, _) = issue_scopes(
+        &pool,
+        AuthRole::Viewer,
+        &[env_a, env_b, hidden_env],
+        &["cves:read"],
+    )
+    .await;
+    let wide_first = call_tool(&pool, &wide, "list_systems", json!({"limit":2}))
+        .await
+        .unwrap();
+    assert_eq!(hostnames(&wide_first), ["a%b", "campground"]);
+    let wide_cursor = next(wide_first);
+    let wide_next = call_tool(
+        &pool,
+        &wide,
+        "list_systems",
+        json!({"limit":1,"cursor":wide_cursor}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(hostnames(&wide_next), ["hidden-lan"]);
+    assert_eq!(
+        drain_systems(&pool, &caller, json!({"limit":2,"cursor":wide_cursor})).await,
+        system_ids(&all)[2..]
+    );
+
+    // Removing the owner's membership in B removes B's remaining systems
+    // from an earlier cursor's pages and refuses a cursor issued for B.
+    let before_removal = next(list(json!({"limit":3})).await.unwrap());
+    let env_b_cursor = next(
+        list(json!({"environment_id":env_b,"limit":1}))
+            .await
+            .unwrap(),
+    );
+    sqlx::query("DELETE FROM user_environment_memberships WHERE user_id=$1 AND environment_id=$2")
+        .bind(caller.owner_user_id)
+        .bind(env_b)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        drain_systems(&pool, &caller, json!({"limit":3,"cursor":before_removal})).await,
+        system_ids(&only_a)[2..]
+    );
+    assert!(matches!(
+        list(json!({"environment_id":env_b,"limit":1,"cursor":env_b_cursor})).await,
+        Err(ToolError::InvalidArguments(_))
+    ));
+
+    // A system moved into an unreadable environment leaves the remaining
+    // pages of an earlier cursor.
+    let before_move = next(list(json!({"limit":2})).await.unwrap());
+    sqlx::query("UPDATE systems SET environment_id=$2 WHERE id=$1")
+        .bind(ids["web_1"])
+        .bind(hidden_env)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        drain_systems(&pool, &caller, json!({"limit":2,"cursor":before_move})).await,
+        system_ids(&only_a)[2..6]
+    );
+
+    // After revocation, neither an earlier cursor nor a new listing reads.
+    let before_revoke = next(list(json!({"limit":1})).await.unwrap());
+    access_tokens::revoke(&pool, caller.owner_user_id, caller.token_id)
+        .await
+        .unwrap();
+    for args in [json!({"limit":1,"cursor":before_revoke}), json!({})] {
+        assert!(
+            matches!(list(args.clone()).await, Err(ToolError::Forbidden(_))),
+            "{args}"
+        );
+    }
+}
+
+/// Follows `next_cursor` from `args` and returns every listed system ID.
+async fn drain_systems(pool: &PgPool, caller: &ToolCaller, mut args: Value) -> Vec<Value> {
+    let mut ids = Vec::new();
+    loop {
+        let page = call_tool(pool, caller, "list_systems", args.clone())
+            .await
+            .unwrap();
+        ids.extend(
+            page["systems"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|system| system["system_id"].clone()),
+        );
+        match page["next_cursor"].as_str() {
+            Some(next) => args["cursor"] = json!(next),
+            None => return ids,
+        }
+    }
 }
 
 async fn rpc(app: &Router, secret: &str, name: &str, args: Value) -> Value {
