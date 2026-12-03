@@ -2189,8 +2189,6 @@ mod tests {
     #[tokio::test]
     #[cfg(unix)]
     async fn local_closure_verification_binds_package_output_to_exact_deriver() {
-        use std::os::unix::fs::PermissionsExt;
-
         let target = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-system";
         let package_output = "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-package";
         let package_drv = "/nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-package.drv";
@@ -2243,16 +2241,12 @@ mod tests {
                 "/nix/store/cccccccccccccccccccccccccccccccc-other.drv",
             ),
         ] {
-            std::fs::write(
+            crate::test_utils::executable::write_executable(
                 path,
-                format!(
+                &format!(
                     "#!/bin/sh\nif [ \"$2\" = \"--requisites\" ]; then printf '%s\\n' '{package_output}'; else printf '%s\\n' '{reported_drv}'; fi\n"
                 ),
-            )
-            .expect("Nix query fixture");
-            let mut permissions = std::fs::metadata(path).unwrap().permissions();
-            permissions.set_mode(0o700);
-            std::fs::set_permissions(path, permissions).unwrap();
+            );
         }
 
         let local_package_outputs = HashSet::from([package_output.to_string()]);

@@ -125,7 +125,6 @@ fn signal_group(_pgid: i32) {}
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
-    use std::os::unix::fs::PermissionsExt;
     use std::time::Duration;
 
     fn process_is_alive(pid: i32) -> bool {
@@ -162,11 +161,10 @@ mod tests {
     fn fixture() -> (tempfile::TempDir, std::path::PathBuf) {
         let directory = tempfile::tempdir().expect("process-group fixture directory");
         let script = directory.path().join("spawn-descendant");
-        std::fs::write(&script, "#!/bin/sh\nsleep 60 &\necho $! > \"$1\"\nwait\n")
-            .expect("fixture script");
-        let mut permissions = std::fs::metadata(&script).unwrap().permissions();
-        permissions.set_mode(0o700);
-        std::fs::set_permissions(&script, permissions).unwrap();
+        crate::test_utils::executable::write_executable(
+            &script,
+            &"#!/bin/sh\nsleep 60 &\necho $! > \"$1\"\nwait\n",
+        );
         (directory, script)
     }
 

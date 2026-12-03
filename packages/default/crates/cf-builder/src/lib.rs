@@ -11,3 +11,5 @@ pub mod builder;
 pub mod cache;
 pub mod derivations;
 pub mod gc_root;
+#[cfg(test)]
+mod test_fixtures;
