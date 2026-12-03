@@ -2524,21 +2524,13 @@ mod tests {
             .join(" ");
         let tempdir = tempfile::tempdir().expect("executor test tempdir should create");
         let program = tempdir.path().join("fake-nix-eval-jobs");
-        std::fs::write(
+        crate::test_utils::executable::write_executable(
             &program,
-            format!(
+            &format!(
                 "#!/bin/sh\ncase \"$*\" in\n  *crystalForgeInspector*) printf '%s\\n' {} ;;\n  *) : ;;\nesac\n",
                 stage1_shell
             ),
-        )
-        .expect("fake executor should write");
-        use std::os::unix::fs::PermissionsExt;
-        let mut permissions = std::fs::metadata(&program)
-            .expect("fake executor should stat")
-            .permissions();
-        permissions.set_mode(0o700);
-        std::fs::set_permissions(&program, permissions)
-            .expect("fake executor should be executable");
+        );
 
         let before_primary: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM evaluation_snapshot_selections")

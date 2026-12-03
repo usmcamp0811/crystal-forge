@@ -1191,11 +1191,14 @@ mod niks3_input_owner_tests {
             let mut ready = handshake_fifo(&ready_path).unwrap();
             let mut release = handshake_fifo(&release_path).unwrap();
             let program = fixture.path().join("niks3");
-            std::fs::write(&program, format!(
-                "#!/bin/sh\nset -eu\ntest -f \"$HOME/token\"\nprintf '%s\\n' \"$$\" > '{}'\nIFS= read -r code < '{}'\ntest -f \"$HOME/token\"\ni=0\nwhile test \"$i\" -lt 4096; do printf '%s' 'synthetic-input-fixture'; printf '%s' 'https://object.invalid/?signature=private&certificate=TLS' >&2; i=$((i + 1)); done\nexit \"$code\"\n",
-                ready_path.display(), release_path.display(),
-            )).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            crate::test_utils::executable::write_executable(
+                &program,
+                &format!(
+                    "#!/bin/sh\nset -eu\ntest -f \"$HOME/token\"\nprintf '%s\\n' \"$$\" > '{}'\nIFS= read -r code < '{}'\ntest -f \"$HOME/token\"\ni=0\nwhile test \"$i\" -lt 4096; do printf '%s' 'synthetic-input-fixture'; printf '%s' 'https://object.invalid/?signature=private&certificate=TLS' >&2; i=$((i + 1)); done\nexit \"$code\"\n",
+                    ready_path.display(),
+                    release_path.display(),
+                ),
+            );
             let mut prepared = cf_config::cache_credentials::PreparedNiks3Push::new(
                 "https://input.example",
                 &cf_protocol::cache::Niks3WriteAuth::Token {
@@ -6972,7 +6975,6 @@ mod tests {
 
     #[tokio::test]
     async fn cache_probe_exact_root_refresh_attic_and_private_capture_bounds() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("nix");
         let destination = crate::models::cache_destination::CacheDestination {
@@ -6982,8 +6984,10 @@ mod tests {
             attic_token: Some("synthetic-token".into()),
             ..Default::default()
         };
-        std::fs::write(&program, "#!/bin/sh\nset -eu\ntest \"$1\" = path-info\ntest \"$2\" = --refresh\ntest \"$3\" = --store\ntest \"$4\" = https://read.example/cache\ntest \"$5\" = /nix/store/output\nshift 5\nwhile test \"$#\" -gt 0; do test \"$1\" = --option; shift 3; done\n").unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        crate::test_utils::executable::write_executable(
+            &program,
+            &"#!/bin/sh\nset -eu\ntest \"$1\" = path-info\ntest \"$2\" = --refresh\ntest \"$3\" = --store\ntest \"$4\" = https://read.example/cache\ntest \"$5\" = /nix/store/output\nshift 5\nwhile test \"$#\" -gt 0; do test \"$1\" = --option; shift 3; done\n",
+        );
         super::probe_cache_read(
             destination.clone(),
             "/nix/store/output".into(),
@@ -6993,13 +6997,12 @@ mod tests {
         .await
         .unwrap();
         for stream in ["", " >&2"] {
-            std::fs::write(
+            crate::test_utils::executable::write_executable(
                 &program,
-                format!(
+                &format!(
                     "#!/bin/sh\ndd if=/dev/zero bs=65537 count=1 2>/dev/null{stream}\nexit 1\n"
                 ),
-            )
-            .unwrap();
+            );
             assert_eq!(
                 super::probe_cache_read(
                     destination.clone(),
@@ -7017,12 +7020,11 @@ mod tests {
     #[tokio::test]
     async fn niks3_basic_probe_applies_guard_to_path_info_only() {
         use crate::models::cache_destination::CacheDestination;
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("nix");
-        std::fs::write(
+        crate::test_utils::executable::write_executable(
             &program,
-            r#"#!/bin/sh
+            &r#"#!/bin/sh
 set -eu
 if test "$1" = --extra-experimental-features; then
     test "$2" = nix-command; test "$3" = config; test "$4" = show; test "$5" = --json
@@ -7059,9 +7061,7 @@ test -z "${NIX_CONFIG:-}"; test -z "${NIKS3_AUTH_TOKEN_FILE:-}"
 test ! -e "$HOME/nix/store"; test "$(stat -c %a "$HOME")" = 700
 printf '%s' "${netrc%/*}" > "${0%/*}/$operation-credentials"
 "#,
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        );
         let destination = CacheDestination {
             cache_type: "Niks3".into(),
             push_to: Some("https://read.example".into()),
@@ -7089,11 +7089,10 @@ printf '%s' "${netrc%/*}" > "${0%/*}/$operation-credentials"
         assert!(!std::path::Path::new(&path_info).exists());
         // Unsupported runtimes cannot proceed to network reads or secret files.
         std::fs::remove_file(dir.path().join("path-info-credentials")).unwrap();
-        std::fs::write(
+        crate::test_utils::executable::write_executable(
             &program,
-            "#!/bin/sh\ntest \"$1\" = --extra-experimental-features || exit 23\nprintf '%s' '{}'\n",
-        )
-        .unwrap();
+            &"#!/bin/sh\ntest \"$1\" = --extra-experimental-features || exit 23\nprintf '%s' '{}'\n",
+        );
         assert_eq!(
             super::probe_cache_read(
                 destination,
@@ -7111,7 +7110,6 @@ printf '%s' "${netrc%/*}" > "${0%/*}/$operation-credentials"
 
     #[tokio::test]
     async fn niks3_runtime_probe_rejects_private_invalid_or_oversized_output() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("nix");
         for script in [
@@ -7120,8 +7118,10 @@ printf '%s' "${netrc%/*}" > "${0%/*}/$operation-credentials"
             "printf 'private-settings'",
             "dd if=/dev/zero bs=1048576 count=3 2>/dev/null",
         ] {
-            std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            crate::test_utils::executable::write_executable(
+                &program,
+                &format!("#!/bin/sh\n{script}\n"),
+            );
             let error = super::probe_nix_read_features(program.as_os_str())
                 .await
                 .unwrap_err()
@@ -7132,7 +7132,6 @@ printf '%s' "${netrc%/*}" > "${0%/*}/$operation-credentials"
 
     #[tokio::test]
     async fn niks3_completion_probe_uses_independent_read_plane() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("nix");
         std::fs::write(
@@ -7140,9 +7139,9 @@ printf '%s' "${netrc%/*}" > "${0%/*}/$operation-credentials"
             crate::security::cache_secrets::TEST_CERTIFICATE,
         )
         .unwrap();
-        std::fs::write(
+        crate::test_utils::executable::write_executable(
             &program,
-            format!(
+            &format!(
                 r#"#!/bin/sh
 set -eu
 case "$1" in
@@ -7189,9 +7188,7 @@ printf '%s' "${{NIX_SSL_CERT_FILE%/*}}" > '{}'
                 dir.path().join("expected-ca").display(),
                 dir.path().join("credentials").display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        );
         let destination = crate::models::cache_destination::CacheDestination {
             cache_type: "Niks3".into(),
             push_to: Some("https://read.example".into()),
@@ -7226,7 +7223,6 @@ printf '%s' "${{NIX_SSL_CERT_FILE%/*}}" > '{}'
 
     #[tokio::test]
     async fn niks3_probe_failure_never_polls_success_transition() {
-        use std::os::unix::fs::PermissionsExt;
         use std::sync::atomic::{AtomicUsize, Ordering};
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("nix");
@@ -7248,9 +7244,9 @@ printf '%s' "${{NIX_SSL_CERT_FILE%/*}}" > '{}'
                 super::CacheProbeFailure::Network,
             ),
         ] {
-            std::fs::write(
+            crate::test_utils::executable::write_executable(
                 &program,
-                format!(
+                &format!(
                     r#"#!/bin/sh
 set -eu
 test "$1" = path-info
@@ -7259,9 +7255,7 @@ exit 17
 "#,
                     diagnostic,
                 ),
-            )
-            .unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            );
             let destination = crate::models::cache_destination::CacheDestination {
                 cache_type: "Niks3".into(),
                 push_to: Some("https://read.example".into()),
@@ -7313,12 +7307,11 @@ exit 17
 
     #[tokio::test]
     async fn niks3_probe_timeout_and_cancellation_reap_before_cleanup() {
-        use std::os::unix::fs::PermissionsExt;
         let dir = tempfile::tempdir().unwrap();
         let program = dir.path().join("nix");
-        std::fs::write(
+        crate::test_utils::executable::write_executable(
             &program,
-            format!(
+            &format!(
                 r#"#!/bin/sh
 set -eu
 printf '%s' "$HOME" > '{}'
@@ -7328,9 +7321,7 @@ exec sleep 30
                 dir.path().join("root").display(),
                 dir.path().join("ca").display()
             ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        );
         let destination = crate::models::cache_destination::CacheDestination {
             cache_type: "Niks3".into(),
             push_to: Some("https://read.example".into()),
@@ -7706,19 +7697,10 @@ exec sleep 30
     }
 
     fn write_nix_version_fixture(path: &std::path::Path) {
-        // CONCURRENCY: Only this child opens the fixture for writing. A fork
-        // in another test cannot inherit its writer from the test process.
-        // Waiting for child exit closes all writers before the real probe;
-        // closing a parent writer alone does not cover pre-exec inheritance.
-        let status = std::process::Command::new("/bin/sh")
-            .arg("-c")
-            .arg("printf '%s' \"$1\" > \"$2\" && chmod 700 \"$2\"")
-            .arg("write-nix-version-fixture")
-            .arg("#!/bin/sh\n[ \"$1\" = --version ] || exit 1\nprintf 'nix (Nix) 2.34.5\\n'\n")
-            .arg(path)
-            .status()
-            .expect("fixture writer child should run");
-        assert!(status.success(), "fixture writer child should succeed");
+        crate::test_utils::executable::write_executable(
+            path,
+            "#!/bin/sh\n[ \"$1\" = --version ] || exit 1\nprintf 'nix (Nix) 2.34.5\\n'\n",
+        );
     }
 
     #[cfg(target_os = "linux")]

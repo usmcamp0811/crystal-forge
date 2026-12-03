@@ -1727,25 +1727,17 @@ mod tests {
     #[tokio::test]
     #[cfg(unix)]
     async fn pathless_derivation_output_resolves_by_exact_binding() {
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().expect("binding fixture directory");
         let script = directory.path().join("nix-store");
-        std::fs::write(
+        crate::test_fixtures::write_executable(
             &script,
-            "#!/bin/sh\n\
+            &"#!/bin/sh\n\
              test \"$1\" = --query || exit 11\n\
              test \"$2\" = --binding || exit 12\n\
              test \"$3\" = out || exit 13\n\
              test \"$4\" = /nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-package.drv || exit 14\n\
              printf '%s\\n' /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-package\n",
-        )
-        .expect("binding fixture script");
-        let mut permissions = std::fs::metadata(&script)
-            .expect("binding fixture metadata")
-            .permissions();
-        permissions.set_mode(0o700);
-        std::fs::set_permissions(&script, permissions).expect("binding fixture permissions");
+        );
 
         let drv_path = "/nix/store/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-package.drv";
         let resolved = resolve_missing_derivation_outputs(
@@ -1778,21 +1770,12 @@ mod tests {
     #[tokio::test]
     #[cfg(unix)]
     async fn pathless_derivation_outputs_share_one_resolution_deadline() {
-        use std::os::unix::fs::PermissionsExt;
-
         let directory = tempfile::tempdir().expect("binding timeout fixture directory");
         let script = directory.path().join("nix-store");
-        std::fs::write(
+        crate::test_fixtures::write_executable(
             &script,
-            "#!/bin/sh\nsleep 0.15\nprintf '%s\\n' /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-package\n",
-        )
-        .expect("binding timeout fixture script");
-        let mut permissions = std::fs::metadata(&script)
-            .expect("binding timeout fixture metadata")
-            .permissions();
-        permissions.set_mode(0o700);
-        std::fs::set_permissions(&script, permissions)
-            .expect("binding timeout fixture permissions");
+            &"#!/bin/sh\nsleep 0.15\nprintf '%s\\n' /nix/store/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-package\n",
+        );
 
         let parsed = || {
             BTreeMap::from([(
@@ -2214,7 +2197,6 @@ mod tests {
     async fn timeout_and_future_drop_kill_descendant_process_groups() {
         use nix::sys::signal::kill;
         use nix::unistd::Pid;
-        use std::os::unix::fs::PermissionsExt;
 
         async fn wait_for_pid(path: &std::path::Path) -> i32 {
             tokio::time::timeout(Duration::from_secs(2), async {
@@ -2243,11 +2225,10 @@ mod tests {
 
         let directory = tempfile::tempdir().expect("process-group fixture directory");
         let script = directory.path().join("spawn-descendant");
-        std::fs::write(&script, "#!/bin/sh\nsleep 60 &\necho $! > \"$1\"\nwait\n")
-            .expect("fixture script");
-        let mut permissions = std::fs::metadata(&script).unwrap().permissions();
-        permissions.set_mode(0o700);
-        std::fs::set_permissions(&script, permissions).unwrap();
+        crate::test_fixtures::write_executable(
+            &script,
+            &"#!/bin/sh\nsleep 60 &\necho $! > \"$1\"\nwait\n",
+        );
 
         let timeout_pid_file = directory.path().join("timeout.pid");
         let timeout_error = run_probe(
@@ -2262,14 +2243,10 @@ mod tests {
         wait_for_exit(wait_for_pid(&timeout_pid_file).await).await;
 
         let detached_script = directory.path().join("spawn-detached-descendant");
-        std::fs::write(
+        crate::test_fixtures::write_executable(
             &detached_script,
-            "#!/bin/sh\nsleep 60 &\necho $! > \"$1\"\nexit 0\n",
-        )
-        .expect("detached fixture script");
-        let mut permissions = std::fs::metadata(&detached_script).unwrap().permissions();
-        permissions.set_mode(0o700);
-        std::fs::set_permissions(&detached_script, permissions).unwrap();
+            &"#!/bin/sh\nsleep 60 &\necho $! > \"$1\"\nexit 0\n",
+        );
         let drain_pid_file = directory.path().join("drain-timeout.pid");
         let drain_error = run_probe(
             detached_script.to_str().unwrap(),

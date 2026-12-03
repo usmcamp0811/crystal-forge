@@ -9,3 +9,5 @@
 pub mod deployment;
 mod network;
 pub mod system_state;
+#[cfg(test)]
+mod test_fixtures;

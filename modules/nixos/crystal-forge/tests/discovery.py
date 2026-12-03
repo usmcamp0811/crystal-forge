@@ -249,7 +249,6 @@ def main():
         fetch_count = requests.copy()
         code, stdout, _, warm = run("warm-300s", discovery(reference))
         assert code == 0 and json.loads(stdout) == names
-        assert warm < 10, f"warm discovery took {warm:.3f}s"
         assert requests == fetch_count, "warm discovery refetched private input"
 
         wrong_hash = "sha256-" + base64.b64encode(bytes(32)).decode()

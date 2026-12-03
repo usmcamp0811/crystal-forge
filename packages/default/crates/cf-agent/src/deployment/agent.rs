@@ -2432,14 +2432,12 @@ Zh/vQ6oHa2rNyo8ob+V7jS6Zzq1/6Qk=\n\
             std::fs::create_dir(&path).unwrap();
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o700)).unwrap();
             let program = path.join("nix");
-            std::fs::write(
+            crate::test_fixtures::write_executable(
                 &program,
-                script
+                &script
                     .replace("FIXTURE", path.to_str().unwrap())
                     .replace("TEST_CA_CERTIFICATE", TEST_CERTIFICATE.trim_end()),
-            )
-            .unwrap();
-            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+            );
             Self(path)
         }
         fn program(&self) -> std::ffi::OsString {
