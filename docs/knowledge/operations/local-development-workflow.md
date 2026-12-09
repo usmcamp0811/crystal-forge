@@ -90,16 +90,11 @@ flowchart TD
 
 ### Adding a New API Endpoint
 
-1. Follow [Adding a backend API endpoint](adding-a-backend-api-endpoint.md).
-2. Register the route in `packages/default/crates/cf-server/src/bin/server.rs`.
-3. Add or update the corresponding client code only when the endpoint has a UI consumer.
+See the [backend source map and implementation skill](adding-a-backend-api-endpoint.md).
 
 ### Adding a New UI View
 
-1. **Create the view** in `packages/web-ui/src/views/` and declare it in `views/mod.rs`.
-2. **Add the route** in `packages/web-ui/src/routes.rs`.
-3. **Add the sidebar link** in `packages/web-ui/src/components/layout/sidebar.rs`. `components/layout/app_shell.rs` renders the shell and does not hold the link list.
-4. **Add API calls** in `packages/web-ui/src/api/client.rs`, with matching DTOs in `api/models.rs`.
+See the [Web UI source map and implementation skill](../ui/frontend-navigation-and-shared-patterns.md#adding-a-new-view).
 
 ### Database Migration
 

@@ -2,11 +2,27 @@
 
 This file governs work performed by automated agents in this repository. Follow higher-priority platform and safety instructions first. When this file, an active task, and a user request disagree, stop before making changes and ask the user to resolve any conflict that materially affects scope or behavior.
 
+## Choose the applicable skills
+
+`AGENTS.md` defines mandatory rules. Skills in `.agents/skills/` define task procedures. The [OKF knowledge base](docs/knowledge/index.md) describes Crystal Forge behavior, contracts, architecture, and decisions. Skills do not grant permissions or override governance, even when a harness does not load them.
+
+Load only the skills that match the work. If your harness does not discover a matching skill, read its `SKILL.md` directly.
+
+| Work | Skill |
+| --- | --- |
+| Start or resume implementation | [`cf-task-execution`](.agents/skills/cf-task-execution/SKILL.md) |
+| Change a backend API endpoint | [`cf-add-api-endpoint`](.agents/skills/cf-add-api-endpoint/SKILL.md) |
+| Change browser-visible behavior or a Web UI component | [`cf-implement-ui`](.agents/skills/cf-implement-ui/SKILL.md) |
+| Change an integration contract, fixture, assertion, or visual baseline | [`cf-integration-test`](.agents/skills/cf-integration-test/SKILL.md) |
+| Independently review a merge request or branch | [`cf-review-merge-request`](.agents/skills/cf-review-merge-request/SKILL.md) |
+
+Keep durable system facts in OKF and link to them from skills instead of copying them. Skill changes require maintainer review. Do not promote an unverified workaround into standing procedure.
+
 ## Standing live-preview requirement
 
 For implementation that changes browser-visible behavior, the task owner MUST start a persistent live preview from the task worktree before UI edits. Give the user the verified browser URL as soon as the application is usable. Keep the preview current during implementation and available at handoff. Do not wait for a commit, an MR, deployment, or the full Web UI suite before showing the work.
 
-Read [docs/agent/live-preview.md](docs/agent/live-preview.md) before starting this workflow. It defines startup, process ownership, database isolation, backend restarts, stylesheet updates, and preview reporting. Use the existing Nix/Dioxus tooling. This requirement does not change branches, worktrees, task states, merge approval, or final verification.
+Read the [live-preview runbook](docs/agents/live-preview.md) before starting this workflow. It defines startup, process ownership, database isolation, backend restarts, stylesheet updates, and preview reporting. Use the existing Nix/Dioxus tooling. This requirement does not change branches, worktrees, task states, merge approval, or final verification.
 
 Use a task-owned preview database. The user's long-running development instance is valuable persistent data, not a disposable preview target. Do not point experimental servers, fixture seeding, migrations, or destructive tests at it. A local address, a development label, or an available backup does not grant permission.
 
@@ -38,7 +54,7 @@ Do not change files, backlog state, branches, or merge requests for a read-only 
 10. Ask before making a decision that materially changes public behavior, compatibility, persistence, security boundaries, architecture, or task scope.
 11. Don't rely on utilities to be installed like python or glab.. just use `nix run nixpkgs#glab` for these type of things
 12. Treat source documentation as part of correctness. A behavior change is incomplete when its affected contracts, invariants, rationale, failure behavior, or other required documentation are stale or missing.
-13. Keep a verified live preview available while implementing browser-visible changes. Follow [docs/agent/live-preview.md](docs/agent/live-preview.md); do not substitute screenshots or a finished MR for early interactive feedback.
+13. Keep a verified live preview available while implementing browser-visible changes. Follow the [live-preview runbook](docs/agents/live-preview.md); do not substitute screenshots or a finished MR for early interactive feedback.
 14. Build only on the Nix build farm. See "Nix build farm" under Verification.
 
 ## Repository architecture
@@ -100,7 +116,7 @@ Minimal does not mean incomplete. Do not remove necessary correctness checks, se
 
 ## Backlog workflow
 
-Use the Backlog.md MCP integration when available; otherwise use the repository-provided Backlog CLI from `nix develop`. See [docs/agent/backlog-workflow.md](docs/agent/backlog-workflow.md).
+Use the Backlog.md MCP integration when available; otherwise use the repository-provided Backlog CLI from `nix develop`. See the [Backlog guide](docs/agents/backlog-workflow.md).
 
 The valid lifecycle is:
 
@@ -116,18 +132,7 @@ Backlog -> To Do -> In Progress -> Review -> Done
 
 ## Implementation preflight
 
-Before the first implementation write:
-
-1. Resolve the user-requested task and read its acceptance criteria, non-goals, dependencies, risk, and verification plan.
-2. Confirm it is sprint-ready, in `To Do`, and has no active lock.
-3. Discover the integration worktrees and verify `main` and `dev` are clean.
-4. Create a task branch and worktree from the designated integration branch, normally `dev`. For a slice of a stacked delivery, use the predecessor slice's branch instead; see "Stacked merge requests".
-5. Verify the new worktree, branch, base, and status.
-6. Move the task to `In Progress` and add its lock.
-7. State a concise preflight containing the task, worktree, branch/base, intended scope, and verification plan.
-8. For browser-visible work, verify preview ownership and database isolation, start or resume the task preview, and publish its URL before UI edits. On a resumed task, reuse its verified session instead of creating a second stack.
-
-Do not pretend that `git status` in one worktree proves another worktree is clean. Exact commands and recovery rules are in [docs/agent/worktrees.md](docs/agent/worktrees.md).
+Before the first implementation write, follow the [`cf-task-execution` preflight](.agents/skills/cf-task-execution/SKILL.md#preflight) and the [worktree guide](docs/agents/worktrees.md). Read the task scope and verification plan. New work requires a sprint-ready `To Do` task with satisfied dependencies and no active lock. Verify that the `main` and `dev` integration worktrees are clean before starting. Check each separately; a status check in one worktree proves nothing about another. Verify the dedicated worktree, branch, designated base, and status before moving the task to `In Progress` and adding its lock. On resume, verify the existing lock and worktree. Report the task, worktree, branch/base, scope, and verification plan. The standing preview requirement applies before browser-visible edits.
 
 ## Implementation standards
 
@@ -403,7 +408,7 @@ If the repository already provides documentation lints or rustdoc checks, run th
 - Perform destructive database reset/refresh operations only against a verified isolated local development database started by this repository.
 - Never use a shared, staging, production, or default local PostgreSQL instance for SQLx preparation.
 
-See [docs/agent/database-safety.md](docs/agent/database-safety.md).
+See the [database safety guide](docs/agents/database-safety.md).
 
 ## Verification
 
@@ -453,53 +458,23 @@ local checks during implementation, then obtain results for affected
 owners at the review revision. Report failed, blocked, skipped,
 and unverified cases explicitly. A preview is not proof that a check passed.
 
-All four integration owners are currently discoverable. Their
-behavior-oriented scenarios use explicit owner-local registration. The
-`checks/integration-access/default.nix` explicitly registers scenarios; the
-normal check uses `pkgs.linkFarm` to build every registered scenario gate.
-Run a focused gate with
-`nix build .#checks.x86_64-linux.integration-access.scenarios.lifecycle-local-bootstrap -L`;
-append `.run` to the scenario attribute for evidence only. Meaningful WIP
-checks may be discoverable without a completeness flag. Record missing
-obligations in the coverage map. Implemented integration owners run
-automatically in GitLab. TASK-490.24 explicitly
-authorizes legacy source retirement before replacement coverage is complete.
-The nine legacy suites and their manual jobs are retired; missing accepted
-obligations remain gaps. Unique lower-level assertions run in ordinary component
-builds, explicit `component-tests` CI commands, and the existing isolated
-`devScripts.state-machine-test` workflow. All fifteen public `verify-*` wrappers
-are removed; do not recreate them or add a registry or aggregation framework.
-Core-only evaluator and CA checks must not repeat in the embedded build.
-Developer tools remain package/app outputs. Use the source/command mapping in
-`docs/knowledge/testing/flake-checks.md` and `docs/agents/verification.md`.
-The current inventory is four total checks (formerly 27), not proof of
-complete accepted coverage. Final `checks.x86_64-linux` MUST contain exactly
-`integration-access`, `integration-assurance`, `integration-delivery`, and
-`integration-upgrade`, with no additional checks or placeholders. Verify the
-final names with `nix eval --json .#checks.x86_64-linux --apply builtins.attrNames`.
-
-Shared helpers live in `lib/integration-test/`. Native Snowfall checks call:
-
-```nix
-lib.crystal-forge.makeIntegrationTestHarness {
-  inherit pkgs inputs;
-}
-```
-
-An implementation packet does not automatically receive a NixOS test
-derivation. Compatible case fragments use the existing Nix, Python, and browser
-script structure; the coordinator composes them into the owning scenario and
-registers that scenario. Each separately built scenario still runs in its own
-fresh VM and database. Later cases inside one scenario MAY use real records and
-identities created by earlier cases through the receipt mechanism. Never reuse
-runtime state from another scenario derivation. Keep owner scenarios, fixtures,
-and assets beneath `checks/integration-<owner>/`. Future Delivery, Assurance,
-and Upgrade owners follow this layout; do not create placeholder `default.nix`
-files or add custom discovery.
+Follow [`cf-integration-test`](.agents/skills/cf-integration-test/SKILL.md) for
+scenario selection, registration, and verification commands. A `.run` artifact
+is not a passing gate. Record missing obligations in the coverage map. Keep
+only the four named owners in `checks.x86_64-linux`. Do not recreate retired
+checks or `verify-*` wrappers, or add custom discovery, aggregation, or
+placeholder checks. Core-only evaluator and CA checks must not repeat in the
+embedded build. Developer tools remain package/app outputs. Each separately
+built scenario requires its own fresh VM and database. Never reuse runtime
+state from another scenario derivation. Keep owner scenarios, fixtures, and
+assets beneath `checks/integration-<owner>/`.
 
 Changing the four-check inventory requires an explicit owner-approved
 decision under the integration contract. Cite an approval already present
 in the active task; do not ask for the same approval again.
+When check registration or discovery changes, run the [exact inventory
+predicate](docs/agents/verification.md#final-inventory-verification) before
+review. It must return `true` for the approved inventory.
 
 Run `nix flake check --keep-going` when the task requires it or the change affects flakes, NixOS modules, development shells, packaging, CI/release behavior, or cross-package interfaces that targeted checks cannot adequately prove. Do not run it mechanically for every edit.
 

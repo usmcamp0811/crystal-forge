@@ -1,0 +1,12 @@
+---
+name: cf-integration-test
+description: Select, extend, and verify a Crystal Forge NixOS or Playwright integration scenario. Use for acceptance assertions, fixtures, visual baselines, or behavior changes owned by Access, Delivery, Assurance, or Upgrade.
+---
+
+# Maintain an integration scenario
+
+1. Follow [AGENTS.md](../../../AGENTS.md). Read the [integration contract](../../../docs/knowledge/testing/integration-test-contract.md#4-required-change-procedure) and use the [coverage map](../../../docs/knowledge/testing/integration-coverage-map.md) to identify the smallest owning scenario. Inspect the approved requirement and actual consumers. For UI parity, check the coverage map for affected deferred behavior IDs.
+2. Before changing expectations, record the approved revision, consumers, owner/scenario, and assertion disposition: retain, update, extend, add, or remove. Cite the existing assertion if no test change is needed. Preserve assertions for unchanged requirements, and require approval for obsolete assertions to be replaced or removed. Do not derive the expected visual result from the implementation under test.
+3. Extend the existing case or scenario first. Keep fixtures and assets under the owner in `checks/`. Use existing harness and registration patterns: for example, inspect [Access registration](../../../checks/integration-access/default.nix) and the [flake check catalog](../../../docs/knowledge/testing/flake-checks.md). Add a scenario only for a distinct unproved obligation; register it in the owner, not as a new top-level check. Reuse runtime records only within the same scenario through its receipt mechanism. Every separately built scenario has its own VM and database.
+4. Assert the actual outcome: navigation destination, persisted change after reload, denial, or evidence selection, as applicable. Keep unit-only behavior in component tests. For UI evidence, compare equivalent states against the approved design and preserve the required images.
+5. Use the commands in the [verification guide](../../../docs/agents/verification.md) under the remote-build rules. During iteration, run the focused scenario gate, for example `nix build .#checks.x86_64-linux.integration-access.scenarios.lifecycle-local-bootstrap -L`. A `.run` artifact helps diagnose failure; it is not the gate. Obtain required owner results at the review revision. Report exact commands, outcomes, artifacts, and any blocked, skipped, or unverified obligations.
