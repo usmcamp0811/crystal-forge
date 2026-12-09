@@ -2,6 +2,7 @@
 
 ## 2026-12-09
 * **Agent Skills pilot:** Replaced the API endpoint and new-view implementation checklists with links to repository skills. Retained the source maps, route and security contracts, and migration provenance. No runtime behavior changed.
+* **Remote-build verification:** Replaced local `cargo check`, `cargo test`, `cargo clippy`, and `cargo build` instructions in the workspace, development, and component workflow guides. They now use farm component builds, the task preview, and the `database-tests` CI job. The owner authorized only the task preview and SQLx preparation as local compilation. No Clippy `-D warnings` gate exists; the component merge-readiness rule now requires the farm `web-ui` build. No commands were run for this update.
 
 ## 2026-11-17
 * **TASK-534.2 second review (actor recheck, multi-role editor):** Documented that PATCH `/admin/users/:id` rechecks the acting Admin (active, Admin role, live session) inside its transaction after the advisory lock and ordered actor/target row locks, with 403, no write and no audit on failure. Recorded the lock order and that other admin mutations are not yet rechecked in a transaction (Backlog TASK-535). Documented editor normalization of several local roles and its notice. Server and browser results for these fixes remain pending; no builds ran for this update.

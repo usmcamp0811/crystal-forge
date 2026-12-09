@@ -49,6 +49,10 @@ cargo sqlx prepare
 
 Use repository helpers such as `sqlx-prepare` when they encode additional required configuration. Confirm their current behavior before relying on them.
 
+SQLx preparation compiles locally. It is one of the two local-compilation exceptions in [`AGENTS.md`](../../AGENTS.md#verification). Run it only from the task worktree against a verified isolated database. Do not use the SQLx shell for other Cargo commands; verify the result with a farm build.
+
+The Nix server build reads `packages/default/.sqlx`. The crate-level `packages/default/crates/cf-server/.sqlx` has a different file list (TASK-451). Recorded task evidence uses `cd packages/default && cargo sqlx prepare --workspace`. Confirm that the changed records land in `packages/default/.sqlx`, then stage them so the Git-backed flake can see them. Runtime `sqlx::query` and `query_as` calls without macros do not use offline metadata.
+
 Do not prepare metadata against:
 
 - A shared developer database
@@ -86,6 +90,7 @@ Before review, confirm:
 - Required migrations apply successfully.
 - SQLx preparation succeeds.
 - Generated metadata changes are included and limited to intended queries.
-- Relevant tests/builds pass in offline mode where production builds depend on it.
+- The farm build of `cf-server-core-drv` passes with the staged metadata. Its check phase runs the server unit tests.
+- Database-backed tests (`cf-server/tests/*.rs` `#[sqlx::test]` targets and selected `#[ignore]` library tests) run only through the database-test launchers, which compile locally. Agents must not run them locally. Use the exact-head GitLab `database-tests` job, or report them unverified. A new `tests/` target or ignored test runs only after it is added to the selection lists in `packages/devScripts/tests/database-regressions.sh`.
 
 If metadata cannot be generated or verified, do not move the task to `Review`.

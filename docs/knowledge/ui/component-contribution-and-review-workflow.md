@@ -160,13 +160,7 @@ MyComponent {
 
 ### Step 6: Verify Locally
 
-Run the showcase to verify:
-
-```bash
-nix develop -c dx serve
-```
-
-Navigate to http://localhost:8080/style-guide and verify:
+Open `/style-guide` in the task-owned [live preview](../../agents/live-preview.md) and verify:
 - ✅ Component renders in all states
 - ✅ Responsive behavior works (if applicable)
 - ✅ No console errors
@@ -175,10 +169,11 @@ Navigate to http://localhost:8080/style-guide and verify:
 ### Step 7: Format and Test
 
 ```bash
-nix develop -c cargo fmt
-nix develop -c cargo clippy -- -D warnings
-nix develop -c cargo test
+nix develop -c cargo fmt --manifest-path packages/web-ui/Cargo.toml -- --check
+nix build .#web-ui -L
 ```
+
+Agents compile only on the remote build farm; see the [verification runbook](../../agents/verification.md). The `web-ui` package does not set `doCheck`; confirm from the build log that its unit tests ran. No Clippy `-D warnings` gate exists. The CI `complexity-check` job reports Clippy complexity lints.
 
 ### Step 8: Create PR
 
@@ -246,10 +241,9 @@ Use this checklist when reviewing frontend component changes.
 
 ### Testing
 
-- [ ] `cargo fmt` passes
-- [ ] `cargo clippy -- -D warnings` passes
-- [ ] `cargo test` passes (if tests exist)
-- [ ] Showcase renders without console errors
+- [ ] `cargo fmt -- --check` passes
+- [ ] `nix build .#web-ui` passes on the build farm, and its log shows the unit tests ran
+- [ ] Showcase renders without console errors in the task preview
 
 ---
 
@@ -266,9 +260,9 @@ A reusable component (Layer 1 or Layer 2) is **merge-ready** when ALL of the fol
 5. ✅ Responsive demo exists IF layout changes by viewport
 6. ✅ All fixtures are deterministic (no runtime/random values)
 7. ✅ Component uses theme tokens (no hardcoded colors/styles)
-8. ✅ `cargo fmt` passes
-9. ✅ `cargo clippy -- -D warnings` passes
-10. ✅ Showcase renders without errors at http://localhost:8080/style-guide
+8. ✅ `cargo fmt -- --check` passes
+9. ✅ `nix build .#web-ui` passes on the build farm
+10. ✅ Showcase renders without errors at `/style-guide` in the task preview
 
 ### Soft Requirements (SHOULD)
 
@@ -334,58 +328,42 @@ Exceptions will be DENIED for:
 
 ## Local Verification
 
-Use these commands to verify your work before creating a PR.
+Agents compile only on the remote build farm, apart from the task-owned live preview. See `AGENTS.md` and the [verification runbook](../../agents/verification.md).
 
 ### Start Development Server
 
-```bash
-cd /path/to/crystal-forge
-nix develop -c dx serve
-```
-
-Navigate to: http://localhost:8080/style-guide
+Start or reuse the task-owned preview with the [live-preview runbook](../../agents/live-preview.md), then open `/style-guide`.
 
 ### Run Formatters and Linters
 
 ```bash
 # Format code
-nix develop -c cargo fmt
+nix develop -c cargo fmt --manifest-path packages/web-ui/Cargo.toml
 
 # Check formatting without modifying
-nix develop -c cargo fmt -- --check
-
-# Run Clippy (linter)
-nix develop -c cargo clippy --all-targets -- -D warnings
+nix develop -c cargo fmt --manifest-path packages/web-ui/Cargo.toml -- --check
 ```
+
+No Clippy `-D warnings` gate exists. The CI `complexity-check` job reports Clippy complexity lints.
 
 ### Run Tests
 
 ```bash
-# Run all tests
-nix develop -c cargo test
-
-# Run specific test
-nix develop -c cargo test test_name
-
-# Run tests with output
-nix develop -c cargo test -- --nocapture
+# Builds the Web UI on the farm; confirm from the log that its unit tests ran.
+nix build .#web-ui -L
 ```
 
 ### Build for Production
 
 ```bash
-# Full Nix build (includes all checks)
-nix build
-
-# Or from devshell
-nix develop -c cargo build --release
+nix build .#web-ui -L
 ```
 
 ### View Showcase Paths
 
 All showcase components are located at:
 
-- **Showcase surface:** http://localhost:8080/style-guide
+- **Showcase surface:** `/style-guide` in the task preview
 - **Component source:** `packages/web-ui/src/components/`
 - **Fixture source:** `packages/web-ui/src/showcase/fixtures.rs`
 - **Demo source:** `packages/web-ui/src/views/style_guide.rs`
@@ -437,3 +415,7 @@ If the answer is **yes**, you're following Crystal Forge best practices! 🎉
   Finding: The rule is a review policy. Existing components are mostly not covered (see component-isolation-standards.md status).
   Evidence: views/style_guide.rs
   Case: implementation incomplete
+- Claim: Verification uses a formatting check, the farm `web-ui` build, and the task preview; local `cargo clippy`, `cargo test`, and `cargo build` are not agent commands.
+  Finding: Replaced on 2026-12-09 to match the remote-build rule in `AGENTS.md`. `packages/web-ui/default.nix` sets no `doCheck` or `checkPhase`, so whether the default check phase runs the unit tests was not confirmed by a build. No CI job runs Clippy with `-D warnings`.
+  Evidence: packages/web-ui/default.nix; .gitlab-ci.yml
+  Case: not checked

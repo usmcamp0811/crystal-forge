@@ -64,10 +64,11 @@ Remove this section if not applicable.
 
 ## Automated
 
-- [ ] nix flake check passes
-- [ ] cargo test passes
-- [ ] cargo clippy -- -D warnings passes
-- [ ] cargo fmt -- --check passes
+- [ ] Affected component derivations build on the farm (their check phases run unit tests)
+- [ ] Owning integration scenarios pass at this revision (or link exact-head CI)
+- [ ] Exact-head `database-tests` job passes, if database-backed behavior changed
+- [ ] `nix flake check --keep-going` passes, if required by the task or scope
+- [ ] `cargo fmt -- --check` passes
 
 ## Manual
 

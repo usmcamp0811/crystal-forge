@@ -13,12 +13,13 @@ Use `nix config show` to confirm `max-jobs = 0` and `builders` points to the con
 | Change | Expected verification |
 | --- | --- |
 | Rust formatting | `nix develop -c cargo fmt --manifest-path <manifest> -- --check` |
-| Server/agent/builder logic | Targeted tests for the affected package or module, then the relevant Nix package build |
-| Dioxus state or component logic | Web UI formatting and targeted tests, then `nix build .#web-ui` |
-| User-visible UI | Relevant UI tests, the owning integration scenario, and screenshot (see "Integration owners" below) |
-| API contract shared across components | Tests/builds for every affected producer and consumer |
-| SQLx checked query | SQLx preparation plus affected server tests/build |
-| Migration/schema | Migration against isolated dev DB, SQLx preparation, and affected integration tests |
+| Server/agent/builder logic | Farm build of the affected component derivation (`cf-server-core-drv`, `cf-agent-drv`, `cf-builder-drv`); its check phase runs the unit tests |
+| Database-backed server behavior | Exact-head GitLab `database-tests` job; agents do not run the local launchers |
+| Dioxus state or component logic | Web UI formatting, then `nix build .#web-ui -L`; the package does not set `doCheck`, so confirm from the log that unit tests ran |
+| User-visible UI | Task preview during work, then the owning integration scenario and screenshot (see "Integration owners" below) |
+| API contract shared across components | Farm builds for every affected producer and consumer |
+| SQLx checked query | SQLx preparation (an authorized local exception), then the farm `cf-server-core-drv` build |
+| Migration/schema | Migration against the isolated preview DB, SQLx preparation, the `cf-server-core-drv` build, `database-tests`, and Upgrade when supported old data is affected |
 | Nix package or module | Targeted Nix build/check; full flake check if impact is cross-cutting |
 | CI/release behavior | Relevant local equivalent and `nix flake check --keep-going` |
 
@@ -30,7 +31,8 @@ Use the subset applicable to the change:
 nix develop -c cargo fmt --manifest-path packages/default/Cargo.toml -- --check
 nix develop -c cargo fmt --manifest-path packages/web-ui/Cargo.toml -- --check
 nix build .#packages.x86_64-linux.default.cf-server-core-drv --no-link
-nix build .#packages.x86_64-linux.server --no-link
+nix build .#packages.x86_64-linux.default.cf-agent-drv --no-link
+nix build .#packages.x86_64-linux.default.cf-builder-drv --no-link
 nix build .#packages.x86_64-linux.web-ui --no-link
 nix build .#checks.x86_64-linux.integration-access --no-link
 nix build .#ui-screenshots --no-link
@@ -44,7 +46,7 @@ Do not blindly run every command. Confirm the current attribute names with `nix 
 
 ### Targeted confidence
 
-Use during implementation for isolated logic or a small component. Run formatting and the smallest relevant test selection.
+Use during implementation for isolated logic or a small component. Run the formatting check and the farm build of the affected component derivation.
 
 For a supported browser workflow, start `run-ui-dev` once and use the existing
 browser harness directly:
@@ -265,6 +267,14 @@ the installed wrappers and generated service contract. Schema validation uses
 actual installed exporter output, five CF extension types and OpenSCAP; it does
 not claim XSD coverage for every custom-check variant. Build core before running
 the installed-fixture command. Evaluation alone does not realize its inputs.
+
+The database-test launchers below compile Cargo test targets on the local host.
+They document the GitLab `database-tests` jobs. Agents must not run them under
+the remote-build rule in [`AGENTS.md`](../../AGENTS.md#verification). Use the
+exact-head `database-tests` job evidence, or report the database-backed
+selections unverified. A new `cf-server/tests/` target or `#[ignore]` library
+test runs only after it is added to the selection lists in
+`packages/devScripts/tests/database-regressions.sh`.
 
 Prepare the launcher, SQLx environment and locked Cargo sources separately.
 Only this preparation phase permits network acquisition:
