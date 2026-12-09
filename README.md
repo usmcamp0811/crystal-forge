@@ -44,7 +44,7 @@ for the knowledge base and generated NixOS module option reference. GitLab Pages
 publishes this site after the documentation checks pass on the default branch.
 
 The project knowledge base is the
-[Open Knowledge Format](https://github.com/GoogleCloudPlatform/open-knowledge-format)
+[Open Knowledge Format](https://github.com/open-knowledge-format/open-knowledge-format) (v0.3)
 bundle in [docs/knowledge/](./docs/knowledge/). Start at the
 [knowledge index](./docs/knowledge/index.md).
 

@@ -21,17 +21,36 @@ below for the format itself.
 | Field | Value |
 | --- | --- |
 | Format | Open Knowledge Format |
-| Version | 0.2 (`okf_version: "0.2"` in [the bundle root index](../index.md)) |
-| Upstream repository | <https://github.com/GoogleCloudPlatform/open-knowledge-format> |
-| Upstream commit read (repository `HEAD` on the migration date) | `ad30107c31c06aec8a7d5636e0d1058118604e6f` |
-| Last upstream commit that changed `SPEC.md` | `0b87c52c6ef999286c745e19998fdfcd03d5dbee` |
-| `SPEC.md` blob | `c06e3eede0c910d0ecf12524c34204156f8795ac` |
-| Migration date | 2026-10-03 (timestamps use the `-05:00` offset) |
-| Crystal Forge base commit of the migrated sources | `3b23d36f24fbf9ba05045c43b5325fd000dbd9b2` (`origin/dev`) |
+| Version | 0.3 (`okf_version: "0.3"` in [the bundle root index](../index.md)) |
+| Upstream repository | <https://github.com/open-knowledge-format/open-knowledge-format> |
+| Upstream commit read (`main` `HEAD`, the last commit that changed `SPEC.md`) | `527e81aff55992be21507e97004286789126f88c` (2026-11-18) |
+| `SPEC.md` blob | `0dc3f7aa0fc710e588ba918eb115935d41eb2943` |
+| Upstream release tag | None. Upstream publishes no tags or releases; the commit and blob are the pin. |
+| Adoption date | 2026-12-09 |
 
-The whole migration followed this revision. Do not change the pinned revision
-silently. To adopt a newer OKF revision, record the new commit here, re-run
-the validator, and add a `log.md` entry.
+The upgrade from 0.2 needed no concept changes. At the pinned commit, the
+upstream reference validator (`skills/okf-generate/scripts/validate.py`)
+reported no errors and no warnings for this bundle. Two kinds of informational
+findings remain and are accepted:
+
+- `implementation_status` does not use the `x-` prefix that v0.3 recommends for
+  producer extension keys. Renaming it would rewrite every concept for no
+  consumer benefit; it keeps its Crystal Forge meaning.
+- Under the v0.3 trust rule, a `verified` event older than `generated.at` is
+  not current. [Remote build execution strategies](../builders/remote-build-execution-strategies.md)
+  has such an event, so consumers read it as unverified until someone verifies
+  it again. Do not change `verified` without a real verification.
+
+Previous pin: OKF 0.2 from <https://github.com/GoogleCloudPlatform/open-knowledge-format>
+(now deprecated upstream). The migration read repository `HEAD`
+`ad30107c31c06aec8a7d5636e0d1058118604e6f`; `SPEC.md` was last changed in
+`0b87c52c6ef999286c745e19998fdfcd03d5dbee` (blob
+`c06e3eede0c910d0ecf12524c34204156f8795ac`). The migration date was
+2026-10-03, and the Crystal Forge base commit of the migrated sources is
+`3b23d36f24fbf9ba05045c43b5325fd000dbd9b2` (`origin/dev`).
+
+Do not change the pinned revision silently. To adopt a newer OKF revision,
+record the new commit here, re-run the validator, and add a `log.md` entry.
 
 ## Bundle layout
 
@@ -136,12 +155,21 @@ Rules:
   content of the concept with the implementation or other evidence. The
   actor is a real actor: `human:<id>` only for a person who confirmed it.
   Agent verification uses the `<producer>/<version>` form and gives the
-  machine-confirmed trust tier. Partial checks are recorded in the body
-  section `Migration verification notes`, not in `verified`.
+  machine-confirmed trust tier. OKF v0.3 also defines `team:<id>`, which
+  gives only the machine-confirmed tier. A verification event counts only
+  while its `at` is not older than `generated.at`; a later material rewrite
+  that updates `generated.at` makes earlier verification stale. Partial checks
+  are recorded in the body section `Migration verification notes`, not in
+  `verified`.
 - Never record an author, reviewer, timestamp, URL, or trust level that no
   evidence supports. Human-authored source text does not make a concept
   `human:`-verified.
-- Every timestamp is ISO 8601 with an explicit offset.
+- Every timestamp is ISO 8601 with an explicit offset. OKF v0.3 also accepts a
+  date without a time; Crystal Forge does not use that form.
+- Frontmatter never repeats a key. OKF v0.3 forbids duplicate keys, and the
+  validator rejects them.
+- A deprecated concept with a replacement may name it with the OKF
+  `superseded_by` path field, in addition to the successor link in its body.
 
 ### Extension field: `implementation_status`
 
@@ -181,7 +209,8 @@ concept merges several sources.
 - Use relative Markdown links so the bundle renders in Git hosting and local
   viewers. This is a Crystal Forge choice. OKF also permits the
   bundle-absolute `/path.md` form, but that form resolves to the repository
-  root on Git hosting.
+  root on Git hosting. OKF v0.3 resolves a target without a leading `/`
+  from the directory of the file that contains it, the same as Markdown.
 - Link to a concept once per section where the reference matters. Do not link
   every repeated term.
 - Never link to a file that does not exist. The validator resolves every
@@ -239,8 +268,10 @@ service.
 - Each group directory has an `index.md` with sections that group concepts
   by purpose. Each entry is `* [Title](file.md) - description`, and the
   description says when to open the file.
-- Index files carry no frontmatter. Only the bundle-root `index.md` carries
-  `okf_version`.
+- Index files carry no frontmatter, except the bundle-root `index.md`. Its
+  frontmatter carries the quoted `okf_version` and the bundle `title` and
+  `description` (OKF v0.3 section 8.1). Keep that frontmatter when you edit
+  the root index.
 - The bundle-root `index.md` links to every group index.
 - Every concept is listed in exactly one group index and may also be linked
   from related concepts.
@@ -302,7 +333,8 @@ catalog entry in the bundle with a description and implementation status.
 - Update `implementation_status` when a proposed or partial design ships.
 - Add an entry to [the update log](../log.md) for each structural change.
 - Run the `okf-knowledge` flake check before review. It enforces
-  frontmatter, taxonomy, reserved names, the version declaration, links,
+  frontmatter (including duplicate keys), taxonomy, reserved names, the
+  version declaration and root bundle metadata, links,
   asset paths, manifest completeness, the diagram ledger, Mermaid syntax parsing,
   and the absence of absolute paths. The CI preservation job compares source
   blocks against the immutable MR merge-base after fetching the required Git

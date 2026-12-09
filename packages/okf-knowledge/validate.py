@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Validates the Crystal Forge OKF knowledge bundle in docs/knowledge/.
 
-The validator enforces the structural rules of OKF v0.2 (frontmatter, required
-`type`, reserved filenames, root `okf_version`) and the Crystal Forge
+The validator enforces the structural rules of OKF v0.3 (frontmatter mappings
+without duplicate keys, required `type`, reserved filenames, root `okf_version`
+and bundle metadata) and the Crystal Forge
 conventions recorded in docs/knowledge/meta/okf-conventions.md (type taxonomy,
 `implementation_status`, provenance shape, relative links, index coverage,
 migration manifest completeness).
@@ -32,8 +33,10 @@ from pathlib import Path
 
 import yaml
 
-OKF_VERSION = "0.2"
+OKF_VERSION = "0.3"
 RESERVED = {"index.md", "log.md"}
+# OKF v0.3 section 8.1: optional bundle metadata in the bundle-root index.md.
+ROOT_INDEX_TEXT_KEYS = ("title", "description", "license")
 IMPLEMENTATION_STATUS = {"implemented", "partial", "proposed", "historical"}
 LIFECYCLE_STATUS = {"draft", "stable", "deprecated"}
 MANIFEST_ACTIONS = {"moved", "split", "merged", "retained", "replaced", "excluded"}
@@ -42,7 +45,7 @@ STATUS_EXEMPT_DIRS = {"references", "meta"}
 SOURCE_DESCRIPTOR = re.compile(
     r"^Crystal Forge repository file (\S+) at commit ([0-9a-f]{7,40})$"
 )
-ACTOR = re.compile(r"^(human:[^\s]+|process:[^\s]+|[^\s/:]+/[^\s]+)$")
+ACTOR = re.compile(r"^(human:[^\s]+|team:[^\s]+|process:[^\s]+|[^\s/:]+/[^\s]+)$")
 LINK = re.compile(r"(!?)\[([^\]]*)\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
 FENCE = re.compile(r"^\s*(```|~~~)")
 ABSOLUTE_LOCAL = re.compile(
@@ -102,6 +105,30 @@ def split_frontmatter(text: str) -> tuple[str | None, str]:
             return text[4:end], ""
         return None, text
     return text[4:end], text[end + 5 :]
+
+
+class UniqueKeyLoader(yaml.SafeLoader):
+    """Safe YAML loader that rejects duplicate mapping keys.
+
+    OKF v0.3 section 4 forbids producers from writing duplicate keys. PyYAML
+    otherwise keeps the last value silently.
+    """
+
+    def construct_mapping(self, node, deep=False):
+        seen: set = set()
+        for key_node, _value_node in node.value:
+            key = self.construct_object(key_node, deep=deep)
+            if key in seen:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping", node.start_mark,
+                    f"found duplicate key {key!r}", key_node.start_mark)
+            seen.add(key)
+        return super().construct_mapping(node, deep=deep)
+
+
+def load_frontmatter(fm_text: str):
+    """Parses frontmatter text; raises yaml.YAMLError on invalid YAML or duplicate keys."""
+    return yaml.load(fm_text, Loader=UniqueKeyLoader)
 
 
 def parse_taxonomy(conventions: Path) -> set[str]:
@@ -174,7 +201,7 @@ def check_concept(report: Report, path: Path, rel: Path, taxonomy: set[str],
         report.error(rel, "missing YAML frontmatter block")
         return None
     try:
-        fm = yaml.safe_load(fm_text)
+        fm = load_frontmatter(fm_text)
     except yaml.YAMLError as exc:
         report.error(rel, f"invalid YAML frontmatter: {exc}")
         return None
@@ -324,9 +351,21 @@ def check_index(report: Report, path: Path, rel: Path, bundle: Path, is_root: bo
         if fm_text is None:
             report.error(rel, f'root index must declare okf_version: "{OKF_VERSION}"')
         else:
-            fm = yaml.safe_load(fm_text) or {}
-            if fm != {"okf_version": OKF_VERSION}:
-                report.error(rel, f'root index frontmatter must be exactly okf_version: "{OKF_VERSION}", got {fm!r}')
+            try:
+                fm = load_frontmatter(fm_text) or {}
+            except yaml.YAMLError as exc:
+                report.error(rel, f"invalid YAML frontmatter: {exc}")
+                fm = None
+            if fm is not None and not isinstance(fm, dict):
+                report.error(rel, "root index frontmatter must be a YAML mapping")
+            elif fm is not None:
+                if fm.get("okf_version") != OKF_VERSION:
+                    report.error(rel, f'root index must declare okf_version: "{OKF_VERSION}" as a quoted string, got {fm.get("okf_version")!r}')
+                # Other keys are OKF v0.3 extension keys and are permitted.
+                for key in ROOT_INDEX_TEXT_KEYS:
+                    value = fm.get(key)
+                    if key in fm and (not isinstance(value, str) or not value.strip() or "\n" in value.strip()):
+                        report.error(rel, f"root index {key} must be a non-empty single-line string")
     elif fm_text is not None:
         report.error(rel, "index files must not carry frontmatter")
     directory = path.parent

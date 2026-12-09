@@ -68,6 +68,35 @@ class MarkdownValidationTests(unittest.TestCase):
             validate.check_links(report, source, Path("docs/source.md"), root, {})
             self.assertEqual(len(report.errors), 3, report.errors)
 
+    def root_index_errors(self, frontmatter: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as temp:
+            bundle = Path(temp)
+            (bundle / "index.md").write_text(f"---\n{frontmatter}---\n\n# Bundle\n")
+            report = validate.Report()
+            validate.check_index(report, bundle / "index.md", Path("index.md"), bundle, True)
+            return report.errors
+
+    def test_root_index_requires_quoted_okf_0_3_and_allows_bundle_metadata(self):
+        self.assertEqual(self.root_index_errors(
+            'okf_version: "0.3"\ntitle: Bundle\ndescription: One line.\n'
+            'license: Apache-2.0\nx-crystal-forge-owner: docs\n'), [])
+        self.assertEqual(len(self.root_index_errors('okf_version: "0.2"\n')), 1)
+        self.assertEqual(len(self.root_index_errors("okf_version: 0.3\n")), 1)
+        self.assertEqual(len(self.root_index_errors('okf_version: "0.3"\ntitle: ""\n')), 1)
+        self.assertEqual(len(self.root_index_errors('okf_version: "0.3"\nokf_version: "0.3"\n')), 1)
+
+    def test_duplicate_frontmatter_keys_are_rejected(self):
+        with self.assertRaises(validate.yaml.YAMLError):
+            validate.load_frontmatter("type: Component\ntitle: A\ntitle: B\n")
+        with self.assertRaises(validate.yaml.YAMLError):
+            validate.load_frontmatter("generated:\n  by: a/1\n  by: b/2\n")
+        self.assertEqual(validate.load_frontmatter("type: Component\n"), {"type": "Component"})
+
+    def test_actor_convention_accepts_okf_0_3_team_scheme(self):
+        for actor in ("human:alice", "team:docs", "process:ci", "opencode/claude-5"):
+            self.assertTrue(validate.ACTOR.match(actor), actor)
+        self.assertFalse(validate.ACTOR.match("alice"))
+
     def test_agent_skills_need_no_manifest_entry_but_other_documents_do(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
