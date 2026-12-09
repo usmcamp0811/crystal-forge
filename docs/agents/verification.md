@@ -2,7 +2,11 @@
 
 Verification must prove the active task's acceptance criteria while remaining proportional to risk. Run project commands through `nix develop`.
 
-The examples below reflect common Crystal Forge targets. Confirm current flake attributes and package manifests before using them; repository definitions are authoritative.
+The examples below reflect common Crystal Forge targets. Confirm current flake attributes and package manifests before using them; repository definitions are authoritative. The [remote build rules](../../AGENTS.md#verification) take precedence over any local compilation examples in this guide.
+
+## Remote build farm
+
+Use `nix config show` to confirm `max-jobs = 0` and `builders` points to the configured farm (normally `/etc/nix/machines`). Use `nix build` on the affected package or check; the package's `checkPhase` runs its tests on the farm. If transport fails, retry and report a persistent transport error separately from a check failure. For a failed check phase, report the failing test names. Do not switch to local compilation.
 
 ## Baseline matrix
 
@@ -24,9 +28,8 @@ Use the subset applicable to the change:
 
 ```bash
 nix develop -c cargo fmt --manifest-path packages/default/Cargo.toml -- --check
-nix develop -c cargo test --manifest-path packages/default/Cargo.toml
 nix develop -c cargo fmt --manifest-path packages/web-ui/Cargo.toml -- --check
-nix develop -c cargo test --manifest-path packages/web-ui/Cargo.toml
+nix build .#packages.x86_64-linux.default.cf-server-core-drv --no-link
 nix build .#packages.x86_64-linux.server --no-link
 nix build .#packages.x86_64-linux.web-ui --no-link
 nix build .#checks.x86_64-linux.integration-access --no-link
@@ -97,6 +100,8 @@ attribute set and uses normal `pkgs.linkFarm` aggregation to build all registere
 scenario gates. Meaningful WIP checks may be discoverable; there is no
 completeness flag. A passing registered subset does not prove missing
 obligations.
+
+Keep scenarios, fixtures, and assets under `checks/integration-<owner>/`. Reuse the shared harness in `lib/integration-test/`. Keep core-only evaluator and CA checks out of the embedded build. Developer tools remain package/app outputs.
 
 Implemented integration owners run automatically in GitLab and are required on
 merge requests and `main`. Each registered scenario gate is its own job in a

@@ -72,7 +72,9 @@ Never print credentials embedded in `DATABASE_URL`. Redact secrets while retaini
 ## Schema changes
 
 - Add a new migration using repository naming and ordering conventions.
+- Choose the next number after the highest in `dev`, all open MRs, and active worktrees, including the stack predecessor. If numbers collide, stop and ask the user. Numbering continues upward until a future 1.0.0 release consolidates the migrations.
 - Do not rewrite an applied migration unless the repository explicitly permits it and the active task requires it.
+- Never renumber, rename, or edit a committed migration in an MR slice, even if unmerged: slices may already have been deployed to the dev server. Apply review corrections in a new migration.
 - Exercise both migration application and the affected runtime behavior.
 - Consider upgrade compatibility for existing installations, not only a fresh database.
 - Update checked-query metadata after the migration is applied locally.
