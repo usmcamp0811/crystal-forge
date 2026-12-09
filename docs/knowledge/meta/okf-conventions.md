@@ -282,7 +282,7 @@ missing documentation. The bundle indexes them.
 
 | Path | Reason |
 | --- | --- |
-| `AGENTS.md`, `CLAUDE.md`, `docs/agents/` | Operational agent-control files. They are not knowledge concepts. |
+| `AGENTS.md`, `CLAUDE.md`, `docs/agents/`, `.agents/skills/` | Operational agent-control files: governance, runbooks, and agent skills. They are not knowledge concepts. |
 | `docs/design/CrystalForge/` | Design handoff tree. Nix packages, fixture seeding, and checks read it by path. Handoff manifests carry checksums of its Markdown files. Later design handoffs overwrite it in place. |
 | `backlog/` (including `backlog/docs/`) | Backlog.md manages these documents by ID. Tasks reference their paths. |
 | `checks/*/README.md`, `packages/*/README.md` | README files that serve the check or package as its ecosystem entry point. |

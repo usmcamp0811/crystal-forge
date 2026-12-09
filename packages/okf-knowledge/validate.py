@@ -465,8 +465,8 @@ def check_manifest(report: Report, bundle: Path, repo_root: Path) -> None:
             # Skip .gitlab templates
             if rel_path.startswith(".gitlab/"):
                 continue
-            # Skip agent-control files (per okf-conventions.md)
-            if rel_path.startswith("docs/agents/"):
+            # Skip agent-control files and agent skills (per okf-conventions.md)
+            if rel_path.startswith(("docs/agents/", ".agents/skills/")):
                 continue
             # Skip design handoff uploads (per okf-conventions.md)
             if rel_path.startswith("docs/design/CrystalForge/uploads/"):
