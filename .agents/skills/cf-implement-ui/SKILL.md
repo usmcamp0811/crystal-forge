@@ -1,16 +1,23 @@
 ---
 name: cf-implement-ui
-description: Implement Crystal Forge Dioxus/WASM views, drawers, routes, and reusable components. Use for browser-visible changes that require a live preview, approved design comparison, and owning integration evidence.
+description: Implement Crystal Forge Dioxus/WASM views, drawers, routes, and reusable components. Use for browser-visible changes that need a live preview, a design completeness inventory, async state handling, and owning integration evidence.
 ---
 
 # Implement a Web UI change
 
-1. Follow [AGENTS.md](../../../AGENTS.md). Read the approved design revision, including imported components and styles, the affected [UI concepts](../../../docs/knowledge/ui/index.md), and the data contract. Identify the controls, states, permissions, and viewports in scope. Read the integration contract and load [`cf-integration-test`](../cf-integration-test/SKILL.md) to find the owning scenario.
-2. Before browser-visible edits, follow the [live-preview runbook](../../../docs/agents/live-preview.md). Verify the worktree, preview process, and task-owned database. Send the verified URL when usable. If blocked, report the exact blocker instead of implementing the entire UI without a preview.
-3. Implement against existing [navigation and shared patterns](../../../docs/knowledge/ui/frontend-navigation-and-shared-patterns.md) and [coding standards](../../../docs/knowledge/ui/web-ui-coding-standards.md). For a new view, register its module, route, and page title; update desktop and mobile navigation only where the approved design calls for an entry. Use the API client for server calls and keep client DTOs aligned with the server contract. Keep nontrivial state transitions or data mapping outside view markup and test state transitions independently when practical.
-4. Reuse existing components and theme tokens. When adding or extracting a reusable component, pass data through props, add deterministic fixtures in `showcase/fixtures.rs`, and demonstrate applicable states in `views/style_guide.rs`. Add a responsive demo when layout changes by viewport. Follow the [component isolation and review requirements](../../../docs/knowledge/ui/component-contribution-and-review-workflow.md).
-5. Compare the affected region with the approved design using equivalent data, permissions, theme, and viewport. Exercise loading, empty, error, unauthorized, stale data, and long-content states when applicable. Check keyboard operation and visible focus. Refresh the preview after coherent edits, restart its backend after backend changes, and confirm the browser is showing the new build.
+## Before editing
 
-## Handoff
+Follow [AGENTS.md](../../../AGENTS.md). Read the approved design revision, the affected [UI concepts](../../../docs/knowledge/ui/index.md), and the data contract. Read [UI patterns](references/ui-patterns.md) and build its design completeness inventory for every affected region. Load [`cf-integration-test`](../cf-integration-test/SKILL.md) to find the owning scenario. Then follow the [live-preview runbook](../../../docs/agents/live-preview.md): verify the worktree, preview process, and task-owned database, and send the verified URL before UI edits. If startup is blocked, report the exact blocker.
 
-Obtain owning integration evidence and the required MR images. A working preview does not prove that the owning check passed. Report the preview URL, review path, session, data mode, backend freshness, and exact visual or verification gaps. Leave the task-owned preview available under [AGENTS.md](../../../AGENTS.md).
+## Procedure
+
+1. **Structure.** Follow existing [navigation and shared patterns](../../../docs/knowledge/ui/frontend-navigation-and-shared-patterns.md) and [coding standards](../../../docs/knowledge/ui/web-ui-coding-standards.md). For a new view, register its module, route, and page title, and add desktop and mobile navigation only where the design shows an entry. Implement inventory entries in design order.
+2. **Data.** Call the API through the client and the domain adapter. Keep client DTOs aligned with the server. Put mapping and nontrivial state transitions in pure functions with unit tests.
+3. **Async state.** Guard every request whose result can arrive after the selection, filter, or route changes. Key drawers and detail panels on their selection. After a mutation, refresh every region that displays the changed data. Keep selection and filters in the URL when the design makes them navigable.
+4. **States.** Render loading, empty, error, unauthorized, stale, partial, and long-content states when they apply. An unavailable or failed state must not look empty or clean.
+5. **Components.** Reuse components and theme tokens. For a new or extracted reusable component, use props, deterministic fixtures in `showcase/fixtures.rs`, state demos in `views/style_guide.rs`, and a responsive demo when layout changes by viewport. Follow the [component review requirements](../../../docs/knowledge/ui/component-contribution-and-review-workflow.md).
+6. **Iterate in the preview.** After each coherent change, check the affected route with representative data, equivalent permissions, theme, and viewport. Check keyboard operation and visible focus. Restart the task backend after backend changes, and confirm the browser received the new build.
+
+## Completion
+
+Recheck the inventory against the running preview: no entry may be unmarked. Exercise each complete user workflow: navigate in, select, mutate, observe the refreshed list and drawer, reload, use back and forward, and recover from an error. Build `.#web-ui` on the farm. Obtain owning integration evidence and the required MR images; a working preview is not a passing check. Report the preview URL, review path, session, data mode, backend freshness, missing or different inventory entries, and verification gaps. Leave the preview available under `AGENTS.md`.

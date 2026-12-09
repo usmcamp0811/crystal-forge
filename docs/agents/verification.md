@@ -90,8 +90,9 @@ Owners, scenarios, status, and legacy retirement are in the
 ```bash
 # One scenario (gate): fails unless every case passes.
 nix build .#checks.x86_64-linux.integration-access.scenarios.lifecycle-local-bootstrap -L
-# Evidence of the same run, including after a failure (never a gate).
-nix build .#checks.x86_64-linux.integration-access.scenarios.lifecycle-local-bootstrap.run -L
+# Evidence path of the same run (never a gate). After a failure, inspect only an
+# existing path; do not build `.run`, which can rerun the VM and replace the evidence.
+nix eval --raw .#checks.x86_64-linux.integration-access.scenarios.lifecycle-local-bootstrap.run.outPath
 # Every registered Access scenario gate.
 nix build .#checks.x86_64-linux.integration-access -L --keep-going
 ```
