@@ -111,13 +111,29 @@ class UniqueKeyLoader(yaml.SafeLoader):
     """Safe YAML loader that rejects duplicate mapping keys.
 
     OKF v0.3 section 4 forbids producers from writing duplicate keys. PyYAML
-    otherwise keeps the last value silently.
+    otherwise keeps the last value silently. YAML merge keys (`<<`) are a YAML
+    1.1 feature outside the YAML 1.2 core schema that OKF v0.3 requires, so
+    they are rejected explicitly. Every rejection is a `yaml.YAMLError`, so
+    callers report it through the normal invalid-frontmatter path.
     """
 
     def construct_mapping(self, node, deep=False):
+        if not isinstance(node, yaml.MappingNode):
+            return super().construct_mapping(node, deep=deep)
         seen: set = set()
         for key_node, _value_node in node.value:
+            if key_node.tag == "tag:yaml.org,2002:merge":
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping", node.start_mark,
+                    "found a YAML merge key (<<), which the YAML 1.2 core schema "
+                    "required by OKF v0.3 does not support", key_node.start_mark)
             key = self.construct_object(key_node, deep=deep)
+            try:
+                hash(key)
+            except TypeError:
+                raise yaml.constructor.ConstructorError(
+                    "while constructing a mapping", node.start_mark,
+                    "found unhashable key", key_node.start_mark) from None
             if key in seen:
                 raise yaml.constructor.ConstructorError(
                     "while constructing a mapping", node.start_mark,
@@ -580,6 +596,55 @@ def check_external_navigation(report: Report, repo_root: Path, bundle: Path,
                         "\n".join(relevant))
 
 
+SKILL_NAME = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+def check_agent_guidance(report: Report, repo_root: Path,
+                         slug_cache: dict[Path, set[str]]) -> None:
+    """Validates agent skills, agent runbooks, and the AGENTS.md skill index.
+
+    These files are operational controls outside the OKF bundle. The checks
+    follow the Agent Skills format: each skill is `.agents/skills/<name>/SKILL.md`
+    with a frontmatter `name` equal to `<name>` and a non-empty `description`.
+    `AGENTS.md` must link every skill so agents can find it from governance.
+    """
+    skills_dir = repo_root / ".agents" / "skills"
+    agents_md = repo_root / "AGENTS.md"
+    agents_text = agents_md.read_text(encoding="utf-8") if agents_md.is_file() else ""
+    names: dict[str, Path] = {}
+    for skill in sorted(skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else []:
+        rel = skill.relative_to(repo_root)
+        directory = skill.parent.name
+        fm_text, _body = split_frontmatter(skill.read_text(encoding="utf-8"))
+        try:
+            fm = load_frontmatter(fm_text) if fm_text is not None else None
+        except yaml.YAMLError as exc:
+            report.error(rel, f"invalid YAML frontmatter: {exc}")
+            continue
+        if not isinstance(fm, dict):
+            report.error(rel, "skill frontmatter must be a YAML mapping with name and description")
+            continue
+        name = fm.get("name")
+        if not isinstance(name, str) or not SKILL_NAME.match(name) or len(name) > 64:
+            report.error(rel, f"skill name must be lowercase hyphenated, at most 64 characters, got {name!r}")
+        elif name != directory:
+            report.error(rel, f"skill name {name!r} must match its directory {directory!r}")
+        elif name in names:
+            report.error(rel, f"skill name {name!r} also used by {names[name]}")
+        else:
+            names[name] = rel
+        description = fm.get("description")
+        if not isinstance(description, str) or not description.strip() or len(description) > 1024:
+            report.error(rel, "skill description must be a non-empty string of at most 1024 characters")
+        if f".agents/skills/{directory}/SKILL.md" not in agents_text:
+            report.error(rel, "skill is not linked from AGENTS.md")
+    guidance = [agents_md] if agents_md.is_file() else []
+    guidance += sorted(skills_dir.rglob("*.md")) if skills_dir.is_dir() else []
+    guidance += sorted((repo_root / "docs" / "agents").glob("*.md"))
+    for path in guidance:
+        check_links(report, path, path.relative_to(repo_root), repo_root, slug_cache)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--repo-root", default=".")
@@ -627,6 +692,7 @@ def main() -> int:
         check_duplicates(report, concept_paths, bundle)
         check_navigation_graph(report, bundle, repo_root)
         check_external_navigation(report, repo_root, bundle, slug_cache)
+        check_agent_guidance(report, repo_root, slug_cache)
         if not args.skip_manifest:
             check_manifest(report, bundle, repo_root)
 

@@ -23,7 +23,7 @@ Fetch the base and compare `git merge-base HEAD origin/<base>` with `origin/<bas
 
 ## Respond to review findings
 
-Address each finding or record why it does not apply; do not silently skip one. Fix a schema problem with a new migration, never by editing a committed one. Rerun every check whose evidence the change invalidates. In a stack, fix the lowest affected slice, then rebase each dependent slice in order under the [stacked MR rules](../../../docs/agents/worktrees.md#stacked-merge-requests). Record findings outside the slice as Backlog tasks.
+If the task is in `Review`, first follow [changes requested during review](../../../docs/agents/backlog-workflow.md#changes-requested-during-review): verify or restore the lock, move the task to `In Progress`, and mark the MR Draft. Evidence from the reviewed head no longer counts for the changed scope; return through the Draft MR, CI verification, and Review steps below. Address each finding or record why it does not apply; do not silently skip one. Fix a schema problem with a new migration, never by editing a committed one. Rerun every check whose evidence the change invalidates. In a stack, fix the lowest affected slice, then rebase each dependent slice in order under the [stacked MR rules](../../../docs/agents/worktrees.md#stacked-merge-requests). Record findings outside the slice as Backlog tasks.
 
 ## Handoff
 

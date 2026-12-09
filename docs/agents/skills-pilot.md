@@ -26,6 +26,33 @@ Skill effectiveness is unverified. Discovery of all five skills has been checked
 
 ## Validate and evaluate
 
-From the repository root, run `opencode debug skill` and confirm it discovers all five names and that their locations are in this worktree's `.agents/skills/`. Restart an already running OpenCode session to pick up skill changes. Run `nix build .#okf-knowledge -L` under the remote-build rules in `AGENTS.md` to validate knowledge changes. Before the skill files are tracked, use `nix build 'path:.#okf-knowledge' -L --no-link` so Nix includes the new link targets.
+`nix build .#okf-knowledge -L` validates agent guidance as well as the knowledge bundle. It checks that each skill has a valid `name` matching its directory, a unique name, and a description. It also checks that `AGENTS.md` links every skill, and that links and anchors in `AGENTS.md`, every skill and reference file, and `docs/agents/` resolve. Run it under the remote-build rules in `AGENTS.md`. Before new files are tracked, use `nix build 'path:.#okf-knowledge' -L --no-link` so Nix includes them.
 
-To measure the pilot, compare an endpoint change, a browser-visible change with an owning integration test, and an independent MR review. Use fresh sessions with the same model, harness, permissions, product revision, and task brief. Compare the pre-pilot repository guidance with the pilot guidance on that same product revision; do not just disable discovery, because the pilot tells agents to read skill files directly as a fallback. Have a maintainer use the same acceptance criteria for both runs. Record completion time, tokens, tool calls, required checks actually run, maintainer interventions, and review findings. Separate discovery success from task performance. Use the results to decide whether to revise or expand the pilot.
+Harness discovery is not part of that check. From the repository root, run `opencode debug skill` and confirm it lists every skill with a location in this worktree's `.agents/skills/`. Restart an already running OpenCode session to pick up skill changes.
+
+### Measure three things separately
+
+| Measurement | Question | Evidence |
+| --- | --- | --- |
+| Discovery | Can the agent find the skill? | Harness skill listing; the skill loaded in the session transcript. |
+| Compliance | Does the agent follow the skill? | Steps performed versus the skill's procedure and completion criteria. |
+| Effectiveness | Does the skill improve the result? | Comparison with the control runs below. |
+
+Discovery does not imply compliance, and compliance does not imply effectiveness. Do not expand the skill collection on discovery evidence alone.
+
+### Comparative runs
+
+Use three historical tasks with known correct outcomes and known review findings: an environment-scoped backend mutation, a Systems or CVE drawer change with its owning integration test, and an independent review of an MR with known P1 or P2 defects. Run each task three times with the pre-pilot guidance (control) and three times with the pilot guidance (treatment), for 18 runs. Use fresh sessions with the same model, model settings, harness, tools, permissions, product revision, task brief, and acceptance criteria. Randomize run order. Compare the pre-pilot repository revision with the pilot revision; do not only disable discovery, because the pilot tells agents to read skill files directly as a fallback. Where possible, have a maintainer assess results without knowing the group.
+
+| Metric | Priority |
+| --- | --- |
+| Acceptance criteria satisfied, and acceptance criteria missed | Primary |
+| Unresolved P0–P2 findings in the produced change | Primary |
+| Known review defects detected (review task) | Primary |
+| Required verification actually completed | Primary |
+| Mandatory rule violations (`AGENTS.md`) | Primary |
+| Maintainer interventions | High |
+| Skill selection accuracy: the expected skills loaded and no irrelevant skills loaded | Diagnostic |
+| Tokens, tool calls, and elapsed time | Secondary |
+
+Correctness outweighs cost: a run that uses more tokens and has fewer defects is an improvement. Use the results to revise the pilot skills or expand the collection.

@@ -286,9 +286,17 @@ Identify every selection that covers the changed behavior, then use its job
 result at the exact head. One job passing does not cover the other job's
 selections. Report a selection as unverified when its job did not run at that
 head. A new `cf-server/tests/` target or `#[ignore]` library test runs only after
-it is added to the applicable selection list. These jobs run only for merge
-requests, so open a Draft MR to obtain them; see
+it is added to the applicable selection list. These jobs run for merge requests
+and `main`, not for ordinary branch pushes. An agent obtains them for a task
+branch by opening a Draft MR; see
 [`AGENTS.md`](../../AGENTS.md#review-and-completion).
+
+> **CI runner and maintainer procedure. Agents must not run the commands below.**
+> They disable remote builders and compile Cargo test targets on the local host,
+> which the remote-build rule in `AGENTS.md` forbids for agents. They describe
+> what the `database-tests` and `database-launcher-tests` jobs execute, and how
+> a human maintainer reproduces a CI failure. An agent reads the CI job result
+> and its artifacts instead.
 
 Prepare the launcher, SQLx environment and locked Cargo sources separately.
 Only this preparation phase permits network acquisition:
@@ -395,6 +403,11 @@ and coverage-bearing executable `objects/`. Normal installed component variants
 and ordinary developer builds remain uninstrumented.
 CI also runs installed XCCDF schema validation against the instrumented core
 output and merges its extra raw profiles into the core native bundle.
+
+> **CI runner and maintainer procedure.** Agents must not run the database
+> coverage commands below; they use the same locally compiling launchers. The
+> component `.coverage.profile` builds above are ordinary farm builds that an
+> agent may run.
 
 For a database owner, prepare its launcher, SQLx shell and locked Cargo inputs
 as above. Also prepare the pinned collector/tools before offline execution:

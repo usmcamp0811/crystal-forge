@@ -92,6 +92,53 @@ class MarkdownValidationTests(unittest.TestCase):
             validate.load_frontmatter("generated:\n  by: a/1\n  by: b/2\n")
         self.assertEqual(validate.load_frontmatter("type: Component\n"), {"type": "Component"})
 
+    def test_unhashable_and_merge_keys_are_reported_as_yaml_errors(self):
+        # Both must raise yaml.YAMLError (not TypeError) so callers report
+        # invalid frontmatter instead of crashing.
+        with self.assertRaisesRegex(validate.yaml.YAMLError, "unhashable"):
+            validate.load_frontmatter("? [a, b]\n: 1\n")
+        with self.assertRaisesRegex(validate.yaml.YAMLError, "merge key"):
+            validate.load_frontmatter("base: &b {x: 1}\nchild:\n  <<: *b\n  y: 2\n")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            concept = root / "concept.md"
+            concept.write_text("---\n? [a, b]\n: 1\n---\n# C\n")
+            report = validate.Report()
+            self.assertIsNone(validate.check_concept(report, concept, Path("concept.md"), set(), root))
+            self.assertEqual(len(report.errors), 1, report.errors)
+            self.assertIn("invalid YAML frontmatter", report.errors[0])
+
+    def guidance_errors(self, skills: dict[str, str], agents_md: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "docs/agents").mkdir(parents=True)
+            (root / "docs/agents/runbook.md").write_text("# Runbook\n\n## Steps\n")
+            (root / "AGENTS.md").write_text(agents_md)
+            for directory, text in skills.items():
+                (root / ".agents/skills" / directory).mkdir(parents=True)
+                (root / ".agents/skills" / directory / "SKILL.md").write_text(text)
+            report = validate.Report()
+            validate.check_agent_guidance(report, root, {})
+            return report.errors
+
+    def test_agent_guidance_skills_and_links_are_validated(self):
+        good = ("---\nname: cf-good\ndescription: Does one thing. Use when needed.\n---\n"
+                "# Good\n[runbook](../../../docs/agents/runbook.md#steps)\n")
+        index = "[good](.agents/skills/cf-good/SKILL.md)\n"
+        self.assertEqual(self.guidance_errors({"cf-good": good}, index), [])
+        cases = {
+            "name mismatch": ({"cf-good": good.replace("name: cf-good", "name: cf-other")}, index),
+            "bad name": ({"cf-good": good.replace("name: cf-good", "name: CF_Good")}, index),
+            "no description": ({"cf-good": good.replace("description: Does one thing. Use when needed.\n", "")}, index),
+            "not in AGENTS.md": ({"cf-good": good}, "# Guide\n"),
+            "broken anchor": ({"cf-good": good.replace("#steps", "#missing")}, index),
+            "broken AGENTS.md link": ({"cf-good": good}, index + "[gone](.agents/skills/cf-gone/SKILL.md)\n"),
+            "no frontmatter": ({"cf-good": "# Good\n"}, index),
+        }
+        for label, (skills, agents_md) in cases.items():
+            with self.subTest(label):
+                self.assertEqual(len(self.guidance_errors(skills, agents_md)), 1, label)
+
     def test_actor_convention_accepts_okf_0_3_team_scheme(self):
         for actor in ("human:alice", "team:docs", "process:ci", "opencode/claude-5"):
             self.assertTrue(validate.ACTOR.match(actor), actor)
