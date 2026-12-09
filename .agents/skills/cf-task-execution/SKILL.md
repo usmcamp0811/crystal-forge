@@ -27,4 +27,9 @@ Address each finding or record why it does not apply; do not silently skip one. 
 
 ## Handoff
 
-Record exact verification outcomes and scope limits. Once required verification passes and an MR is open, link it in the task, update the lock, and move the task to `Review` under the Backlog guide. Do not merge without explicit user authorization. After merge, stop the task-owned preview, remove the worktree, and move the task to `Done`. Never report a push or an open MR as completion.
+1. **Farm verification.** While the task is `In Progress`, pass the affected farm builds and focused integration gates. Record exact commands and outcomes.
+2. **Draft MR.** Push the branch and open a Draft MR to run exact-head CI: integration owners, the applicable [database-test selections](../../../docs/agents/verification.md#database-test-selections), and component jobs. Record the link in the task. The task stays `In Progress`; a Draft MR is not a readiness claim.
+3. **CI verification.** Fix failures on the task branch and recheck at each new head. Evidence from an earlier head does not count.
+4. **Review.** When every required result passes at the head, mark the MR ready, update the lock, and move the task to `Review` under the [Backlog guide](../../../docs/agents/backlog-workflow.md#review).
+
+Do not merge without explicit user authorization. After merge, stop the task-owned preview, remove the worktree, and move the task to `Done`. Never report a push or an open MR as completion.

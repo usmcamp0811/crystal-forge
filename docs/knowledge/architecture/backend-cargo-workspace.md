@@ -110,7 +110,7 @@ nix build .#default.cf-server-core-drv -L
 nix build .#default.cf-keygen-drv -L
 ```
 
-`cf-server-drv`, which embeds the Web UI, sets `doCheck = false`. The `.#server` aggregate therefore does not run the server unit tests. Database-backed server tests run in the GitLab `database-tests` job.
+`cf-server-drv`, which embeds the Web UI, sets `doCheck = false`. The `.#server` aggregate therefore does not run the server unit tests. Database-backed server tests run in the GitLab `database-tests` and `database-launcher-tests` jobs, which run different selections; see the [database-test selections](../../agents/verification.md#database-test-selections).
 
 ## Targeted Nix builds
 

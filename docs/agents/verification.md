@@ -14,12 +14,12 @@ Use `nix config show` to confirm `max-jobs = 0` and `builders` points to the con
 | --- | --- |
 | Rust formatting | `nix develop -c cargo fmt --manifest-path <manifest> -- --check` |
 | Server/agent/builder logic | Farm build of the affected component derivation (`cf-server-core-drv`, `cf-agent-drv`, `cf-builder-drv`); its check phase runs the unit tests |
-| Database-backed server behavior | Exact-head GitLab `database-tests` job; agents do not run the local launchers |
-| Dioxus state or component logic | Web UI formatting, then `nix build .#web-ui -L`; the package does not set `doCheck`, so confirm from the log that unit tests ran |
+| Database-backed server behavior | Exact-head GitLab results of every applicable [database-test selection](#database-test-selections) (`database-tests`, `database-launcher-tests`); agents do not run the local launchers |
+| Dioxus state or component logic | Web UI formatting, then `nix build .#web-ui -L`; its check phase runs the Web UI unit tests (`doCheck` evaluates to `true` through `buildRustPackage`'s `cargoCheckHook`), and a test failure fails the build |
 | User-visible UI | Task preview during work, then the owning integration scenario and screenshot (see "Integration owners" below) |
 | API contract shared across components | Farm builds for every affected producer and consumer |
 | SQLx checked query | SQLx preparation (an authorized local exception), then the farm `cf-server-core-drv` build |
-| Migration/schema | Migration against the isolated preview DB, SQLx preparation, the `cf-server-core-drv` build, `database-tests`, and Upgrade when supported old data is affected |
+| Migration/schema | Migration against the isolated preview DB, SQLx preparation, the `cf-server-core-drv` build, the applicable database-test selections, and Upgrade when supported old data is affected |
 | Nix package or module | Targeted Nix build/check; full flake check if impact is cross-cutting |
 | CI/release behavior | Relevant local equivalent and `nix flake check --keep-going` |
 
@@ -269,13 +269,26 @@ actual installed exporter output, five CF extension types and OpenSCAP; it does
 not claim XSD coverage for every custom-check variant. Build core before running
 the installed-fixture command. Evaluation alone does not realize its inputs.
 
+### Database-test selections
+
 The database-test launchers below compile Cargo test targets on the local host.
-They document the GitLab `database-tests` jobs. Agents must not run them under
-the remote-build rule in [`AGENTS.md`](../../AGENTS.md#verification). Use the
-exact-head `database-tests` job evidence, or report the database-backed
-selections unverified. A new `cf-server/tests/` target or `#[ignore]` library
-test runs only after it is added to the selection lists in
-`packages/devScripts/tests/database-regressions.sh`.
+Agents must not run them under the remote-build rule in
+[`AGENTS.md`](../../AGENTS.md#verification). Two GitLab jobs run them on merge
+requests and `main`:
+
+| Launcher | Selection list | GitLab job |
+| --- | --- | --- |
+| `state-machine-test` | `packages/devScripts/tests/state-machine-tests.sh` and `database-regressions.sh` (server `tests/` targets, `#[ignore]` library selections, migration rehearsals) | `database-tests` |
+| `cve-test` | `run-cve-processing-test` in `packages/devScripts/default.nix` | `database-launcher-tests` |
+| `dashboard-visibility-test` | `run-dashboard-visibility-tests` in `packages/devScripts/default.nix` | `database-launcher-tests` |
+
+Identify every selection that covers the changed behavior, then use its job
+result at the exact head. One job passing does not cover the other job's
+selections. Report a selection as unverified when its job did not run at that
+head. A new `cf-server/tests/` target or `#[ignore]` library test runs only after
+it is added to the applicable selection list. These jobs run only for merge
+requests, so open a Draft MR to obtain them; see
+[`AGENTS.md`](../../AGENTS.md#review-and-completion).
 
 Prepare the launcher, SQLx environment and locked Cargo sources separately.
 Only this preparation phase permits network acquisition:

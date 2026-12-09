@@ -1,6 +1,7 @@
 # Bundle Update Log
 
 ## 2026-12-09
+* **Database-test selections and Web UI checks:** Database-backed test guidance now names both CI jobs: `database-tests` runs the state-machine selection, and `database-launcher-tests` runs the CVE and dashboard-visibility selections. Recorded that the `web-ui` derivation's check phase runs its unit tests: `doCheck` evaluates to `true`, and the farm log shows 978 tests run by `cargoCheckHook`.
 * **Agent Skills pilot:** Replaced the API endpoint and new-view implementation checklists with links to repository skills. Retained the source maps, route and security contracts, and migration provenance. No runtime behavior changed.
 * **Remote-build verification:** Replaced local `cargo check`, `cargo test`, `cargo clippy`, and `cargo build` instructions in the workspace, development, and component workflow guides. They now use farm component builds, the task preview, and the `database-tests` CI job. The owner authorized only the task preview and SQLx preparation as local compilation. No Clippy `-D warnings` gate exists; the component merge-readiness rule now requires the farm `web-ui` build. No commands were run for this update.
 

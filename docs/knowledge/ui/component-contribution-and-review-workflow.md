@@ -173,7 +173,7 @@ nix develop -c cargo fmt --manifest-path packages/web-ui/Cargo.toml -- --check
 nix build .#web-ui -L
 ```
 
-Agents compile only on the remote build farm; see the [verification runbook](../../agents/verification.md). The `web-ui` package does not set `doCheck`; confirm from the build log that its unit tests ran. No Clippy `-D warnings` gate exists. The CI `complexity-check` job reports Clippy complexity lints.
+Agents compile only on the remote build farm; see the [verification runbook](../../agents/verification.md). The `web-ui` package does not set `doCheck` explicitly, but it evaluates to `true`: `buildRustPackage` runs the unit tests through `cargoCheckHook` in the check phase, and a test failure fails the build. No Clippy `-D warnings` gate exists. The CI `complexity-check` job reports Clippy complexity lints.
 
 ### Step 8: Create PR
 
@@ -242,7 +242,7 @@ Use this checklist when reviewing frontend component changes.
 ### Testing
 
 - [ ] `cargo fmt -- --check` passes
-- [ ] `nix build .#web-ui` passes on the build farm, and its log shows the unit tests ran
+- [ ] `nix build .#web-ui` passes on the build farm (its check phase runs the Web UI unit tests)
 - [ ] Showcase renders without console errors in the task preview
 
 ---
@@ -349,7 +349,7 @@ No Clippy `-D warnings` gate exists. The CI `complexity-check` job reports Clipp
 ### Run Tests
 
 ```bash
-# Builds the Web UI on the farm; confirm from the log that its unit tests ran.
+# Builds the Web UI on the farm; the check phase runs its unit tests.
 nix build .#web-ui -L
 ```
 
@@ -416,6 +416,6 @@ If the answer is **yes**, you're following Crystal Forge best practices! 🎉
   Evidence: views/style_guide.rs
   Case: implementation incomplete
 - Claim: Verification uses a formatting check, the farm `web-ui` build, and the task preview; local `cargo clippy`, `cargo test`, and `cargo build` are not agent commands.
-  Finding: Replaced on 2026-12-09 to match the remote-build rule in `AGENTS.md`. `packages/web-ui/default.nix` sets no `doCheck` or `checkPhase`, so whether the default check phase runs the unit tests was not confirmed by a build. No CI job runs Clippy with `-D warnings`.
-  Evidence: packages/web-ui/default.nix; .gitlab-ci.yml
-  Case: not checked
+  Finding: Replaced on 2026-12-09 to match the remote-build rule in `AGENTS.md`. `packages/web-ui/default.nix` sets no `doCheck` or `checkPhase`, but `nix eval .#packages.x86_64-linux.web-ui.doCheck` returns `true`. The existing farm build log (`nix log .#packages.x86_64-linux.web-ui`) shows `cargoCheckHook` running 978 tests (977 passed, 1 ignored) in the check phase. No CI job runs Clippy with `-D warnings`.
+  Evidence: packages/web-ui/default.nix; nix eval and nix log of the web-ui derivation on 2026-12-09; .gitlab-ci.yml
+  Case: none

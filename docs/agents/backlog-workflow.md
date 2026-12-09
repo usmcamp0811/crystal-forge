@@ -70,13 +70,17 @@ Requirements:
 
 Then move the task to `In Progress` and add the lock before editing application files.
 
+### Draft MR for CI
+
+Some required evidence, including the [database-test selections](verification.md#database-test-selections), runs only in merge-request CI. After implementation and farm verification, open a Draft MR to run exact-head CI. Record the Draft MR link in the task notes. The task stays `In Progress` and keeps its lock. A Draft MR does not declare review readiness. Fix CI failures on the task branch and recheck at the new head.
+
 ### Review
 
 Move the task to `Review` only after:
 
 - Implementation is complete.
-- Required verification passed.
-- An MR is open.
+- Required verification passed, including exact-head CI results.
+- The MR is marked ready (no longer Draft).
 - The MR link or identifier is in the task notes.
 - During this phase a human will review the code and deploy it to a dev/test server. You must never edit existing migrations during review.
 

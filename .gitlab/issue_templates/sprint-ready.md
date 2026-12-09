@@ -61,7 +61,7 @@ Automated:
 
 - Farm builds of the affected component derivations (check phases run unit tests)
 - Owning integration scenarios
-- `database-tests` CI job, if database-backed behavior changes
+- Applicable database-test selections (`database-tests` and/or `database-launcher-tests` CI jobs), if database-backed behavior changes
 - `nix flake check --keep-going`, if required by the scope
 
 Manual:

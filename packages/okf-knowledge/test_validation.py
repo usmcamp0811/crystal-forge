@@ -68,6 +68,39 @@ class MarkdownValidationTests(unittest.TestCase):
             validate.check_links(report, source, Path("docs/source.md"), root, {})
             self.assertEqual(len(report.errors), 3, report.errors)
 
+    def test_agent_skills_need_no_manifest_entry_but_other_documents_do(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            bundle = root / "docs/knowledge"
+            manifest = bundle / "meta/migration-manifest"
+            manifest.mkdir(parents=True)
+            (manifest / "group.md").write_text(
+                "| Original | Destination | Action | Coverage |\n"
+                "| --- | --- | --- | --- |\n"
+                "| `docs/kept.md` | kept in place | retained | complete |\n"
+            )
+            for path in (
+                "docs/kept.md",
+                ".agents/skills/cf-example/SKILL.md",
+                ".agents/skills/cf-example/references/patterns.md",
+                "docs/agents/runbook.md",
+                "docs/stray.md",
+                "notes/.agents/skills/lookalike.md",
+            ):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text("# Document\n")
+            report = validate.Report()
+            validate.check_manifest(report, bundle, root)
+            missing = sorted(e for e in report.errors if e.endswith("has no manifest entry"))
+            self.assertEqual(
+                missing,
+                [
+                    "meta/migration-manifest: docs/stray.md has no manifest entry",
+                    "meta/migration-manifest: notes/.agents/skills/lookalike.md has no manifest entry",
+                ],
+                report.errors,
+            )
+
     def test_prose_reflow_keeps_punctuation_and_order(self):
         self.assertTrue(coverage.preserved("One, two; three!", ["One,\ntwo; three!"]))
         self.assertFalse(coverage.preserved("One, two; three!", ["One two; three!"]))

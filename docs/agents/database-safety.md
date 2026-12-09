@@ -91,6 +91,6 @@ Before review, confirm:
 - SQLx preparation succeeds.
 - Generated metadata changes are included and limited to intended queries.
 - The farm build of `cf-server-core-drv` passes with the staged metadata. Its check phase runs the server unit tests.
-- Database-backed tests (`cf-server/tests/*.rs` `#[sqlx::test]` targets and selected `#[ignore]` library tests) run only through the database-test launchers, which compile locally. Agents must not run them locally. Use the exact-head GitLab `database-tests` job, or report them unverified. A new `tests/` target or ignored test runs only after it is added to the selection lists in `packages/devScripts/tests/database-regressions.sh`.
+- Database-backed tests (`cf-server/tests/*.rs` `#[sqlx::test]` targets and selected `#[ignore]` library tests) run only through the database-test launchers, which compile locally. Agents must not run them locally. Use the exact-head GitLab results of every applicable [database-test selection](verification.md#database-test-selections), or report them unverified. `database-tests` and `database-launcher-tests` run different selections. A new `tests/` target or ignored test runs only after it is added to the applicable selection list.
 
 If metadata cannot be generated or verified, do not move the task to `Review`.

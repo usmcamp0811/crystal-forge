@@ -83,7 +83,7 @@ flowchart TD
 ### Testing
 
 - Unit tests live in `#[cfg(test)]` modules. The farm build of each component derivation runs them in its check phase, for example `nix build .#default.cf-server-core-drv -L`.
-- Database-backed tests live in `packages/default/crates/cf-server/tests/` and in selected `#[ignore]` library tests. The GitLab `database-tests` job runs them.
+- Database-backed tests live in `packages/default/crates/cf-server/tests/` and in selected `#[ignore]` library tests. The GitLab `database-tests` and `database-launcher-tests` jobs run different selections of them; see the [database-test selections](../../agents/verification.md#database-test-selections).
 - Agents compile only on the remote build farm. See the [verification runbook](../../agents/verification.md).
 
 ## Common Tasks
