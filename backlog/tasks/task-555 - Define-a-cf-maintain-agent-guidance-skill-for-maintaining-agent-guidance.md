@@ -1,9 +1,10 @@
 ---
 id: TASK-555
 title: Define a cf-maintain-agent-guidance skill for maintaining agent guidance
-status: Backlog
+status: In Progress
 assignee: []
 created_date: '2026-12-10T01:52:54Z'
+updated_date: '2026-12-10T22:05:23Z'
 labels:
   - agents
   - documentation
@@ -43,3 +44,11 @@ Start only after the comparative evaluation in `docs/agents/skills-pilot.md` sup
 ## Related
 MR !361 (agent-skills-pilot); `docs/agents/skills-pilot.md` (validation, evaluation plan, and the existing rule for placing guidance after a repeated mistake).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+LOCK: opencode/claude-opus-5-5 on vm-agent in /home/mcamp/code/crystal-forge/agent-skills-pilot
+
+Scope change: the maintainer explicitly authorized implementing cf-maintain-agent-guidance as the sixth skill in MR !361 (branch agent-skills-pilot) on 2026-12-10. This supersedes the non-goal "Do not implement this skill in MR !361" and the readiness gate in the description. The authorization also covers the mandatory activation rule in AGENTS.md. Verification: nix build .#okf-knowledge on the farm, opencode debug skill from the pilot worktree, and exact-head MR !361 CI.
+<!-- SECTION:NOTES:END -->
