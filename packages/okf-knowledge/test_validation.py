@@ -49,6 +49,14 @@ class MarkdownValidationTests(unittest.TestCase):
         targets = [entry[2] for entry in links]
         self.assertEqual(targets, ["images/a%20b.svg#part", "images/x.svg", "other.md#section"])
 
+    def test_html_comments_hide_links_and_keep_line_numbers(self):
+        links = list(validate.iter_links(
+            "<!-- [a](a.md) --> [b](b.md)\n<!--\n[c](c.md)\n--> [d](d.md)\n"
+            "```html\n<!-- [e](e.md)\n```\n[f](f.md)\n"
+        ))
+        self.assertEqual([(entry[2], entry[3]) for entry in links],
+                         [("b.md", 1), ("d.md", 4), ("f.md", 8)])
+
     def test_blockquoted_html_fence_is_not_a_live_resource(self):
         links = list(validate.iter_links(
             '> ```html\n'
@@ -108,7 +116,17 @@ class MarkdownValidationTests(unittest.TestCase):
             self.assertEqual(len(report.errors), 1, report.errors)
             self.assertIn("invalid YAML frontmatter", report.errors[0])
 
-    def guidance_errors(self, skills: dict[str, str], agents_md: str) -> list[str]:
+    GOOD_SKILL = ("---\nname: cf-good\ndescription: Does one thing. Use when needed.\n---\n"
+                  "# Good\n[runbook](../../../docs/agents/runbook.md#steps)\n")
+    GOOD_INDEX = "[good](.agents/skills/cf-good/SKILL.md)\n"
+
+    def guidance_errors(self, skills: dict[str, str], agents_md: str,
+                        files: dict[str, str] | None = None) -> list[str]:
+        """Runs check_agent_guidance on a temporary repository.
+
+        `skills` maps a skill directory to its SKILL.md text. `files` adds
+        other repository-relative files, such as nested runbooks.
+        """
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             (root / "docs/agents").mkdir(parents=True)
@@ -117,14 +135,62 @@ class MarkdownValidationTests(unittest.TestCase):
             for directory, text in skills.items():
                 (root / ".agents/skills" / directory).mkdir(parents=True)
                 (root / ".agents/skills" / directory / "SKILL.md").write_text(text)
+            for rel, text in (files or {}).items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text)
             report = validate.Report()
             validate.check_agent_guidance(report, root, {})
             return report.errors
 
+    def assert_one_guidance_error(self, expected: str, skills: dict[str, str] | None = None,
+                                  agents_md: str | None = None,
+                                  files: dict[str, str] | None = None) -> None:
+        errors = self.guidance_errors(
+            {"cf-good": self.GOOD_SKILL} if skills is None else skills,
+            self.GOOD_INDEX if agents_md is None else agents_md,
+            files,
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(expected, errors[0])
+
+    def test_markdown_link_to_skill_satisfies_agents_md_index(self):
+        self.assertEqual(self.guidance_errors({"cf-good": self.GOOD_SKILL}, self.GOOD_INDEX), [])
+        table = "| Work | Skill |\n| --- | --- |\n| Any | [`cf-good`](.agents/skills/cf-good/SKILL.md) |\n"
+        self.assertEqual(self.guidance_errors({"cf-good": self.GOOD_SKILL}, table), [])
+
+    def test_unrendered_skill_path_does_not_satisfy_agents_md_index(self):
+        not_linked = "is not linked from AGENTS.md"
+        cases = {
+            "plain-text path": "Read .agents/skills/cf-good/SKILL.md first.\n",
+            "HTML comment": "<!-- [good](.agents/skills/cf-good/SKILL.md) -->\n",
+            "multi-line HTML comment": "<!--\n[good](.agents/skills/cf-good/SKILL.md)\n-->\n",
+            "fenced code block": "```md\n[good](.agents/skills/cf-good/SKILL.md)\n```\n",
+        }
+        for label, agents_md in cases.items():
+            with self.subTest(label):
+                self.assert_one_guidance_error(not_linked, agents_md=agents_md)
+
+    def test_skill_directory_without_skill_md_is_rejected(self):
+        # No document references the directory; it must still be reported.
+        self.assert_one_guidance_error(
+            ".agents/skills/cf-orphan: skill directory has no SKILL.md entry point",
+            files={".agents/skills/cf-orphan/references/notes.md": "# Notes\n"},
+        )
+
+    def test_nested_runbook_links_and_anchors_are_validated(self):
+        nested = "docs/agents/nested/deep.md"
+        self.assertEqual(self.guidance_errors(
+            {"cf-good": self.GOOD_SKILL}, self.GOOD_INDEX,
+            {nested: "# Deep\n[steps](../runbook.md#steps)\n"}), [])
+        self.assert_one_guidance_error(
+            f"{nested}:2: broken link target 'missing.md'",
+            files={nested: "# Deep\n[gone](missing.md)\n"})
+        self.assert_one_guidance_error(
+            f"{nested}:2: anchor #missing not found in runbook.md",
+            files={nested: "# Deep\n[steps](../runbook.md#missing)\n"})
+
     def test_agent_guidance_skills_and_links_are_validated(self):
-        good = ("---\nname: cf-good\ndescription: Does one thing. Use when needed.\n---\n"
-                "# Good\n[runbook](../../../docs/agents/runbook.md#steps)\n")
-        index = "[good](.agents/skills/cf-good/SKILL.md)\n"
+        good, index = self.GOOD_SKILL, self.GOOD_INDEX
         self.assertEqual(self.guidance_errors({"cf-good": good}, index), [])
         cases = {
             "name mismatch": ({"cf-good": good.replace("name: cf-good", "name: cf-other")}, index),

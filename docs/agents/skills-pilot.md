@@ -24,9 +24,11 @@ When an agent repeats a mistake, find the cause before adding guidance: missing 
 
 Skill effectiveness is unverified. Discovery of all five skills has been checked. No comparative runs have been recorded.
 
+The pilot is limited to these five skills. A proposed sixth skill for maintaining agent guidance is deferred to Backlog task TASK-555 until the comparative runs support expansion or a maintainer approves it.
+
 ## Validate and evaluate
 
-`nix build .#okf-knowledge -L` validates agent guidance as well as the knowledge bundle. It checks that each skill has a valid `name` matching its directory, a unique name, and a description. It also checks that `AGENTS.md` links every skill, and that links and anchors in `AGENTS.md`, every skill and reference file, and `docs/agents/` resolve. Run it under the remote-build rules in `AGENTS.md`. Before new files are tracked, use `nix build 'path:.#okf-knowledge' -L --no-link` so Nix includes them.
+`nix build .#okf-knowledge -L` validates agent guidance as well as the knowledge bundle. The checks are in `check_agent_guidance()` in `packages/okf-knowledge/validate.py`, with regression tests in `packages/okf-knowledge/test_validation.py`. It checks that every directory in `.agents/skills/` has a `SKILL.md`, and that each skill has a valid `name` matching its directory, a unique name, and a description. It also checks that `AGENTS.md` has a Markdown link that resolves to every `SKILL.md`; a plain-text path, or a link in a code block or HTML comment, does not count. Links and anchors in `AGENTS.md`, every skill and reference file, and every file under `docs/agents/` (including subdirectories) must resolve. Run it under the remote-build rules in `AGENTS.md`. Before new files are tracked, use `nix build 'path:.#okf-knowledge' -L --no-link` so Nix includes them.
 
 Harness discovery is not part of that check. From the repository root, run `opencode debug skill` and confirm it lists every skill with a location in this worktree's `.agents/skills/`. Restart an already running OpenCode session to pick up skill changes.
 
@@ -42,7 +44,17 @@ Discovery does not imply compliance, and compliance does not imply effectiveness
 
 ### Comparative runs
 
-Use three historical tasks with known correct outcomes and known review findings: an environment-scoped backend mutation, a Systems or CVE drawer change with its owning integration test, and an independent review of an MR with known P1 or P2 defects. Run each task three times with the pre-pilot guidance (control) and three times with the pilot guidance (treatment), for 18 runs. Use fresh sessions with the same model, model settings, harness, tools, permissions, product revision, task brief, and acceptance criteria. Randomize run order. Compare the pre-pilot repository revision with the pilot revision; do not only disable discovery, because the pilot tells agents to read skill files directly as a fallback. Where possible, have a maintainer assess results without knowing the group.
+This plan is not yet executed. No evaluation framework is needed; use the existing harness, worktrees, and Backlog.
+
+Use three historical tasks with known correct outcomes and known review findings: an environment-scoped backend mutation, a Systems or CVE drawer change with its owning integration test, and an independent review of an MR with known P1 or P2 defects. Run each task three times with the pre-pilot guidance (control) and three times with the pilot guidance (treatment), for 18 runs. Use fresh sessions with the same model, model settings, harness, tools, permissions, task brief, and acceptance criteria. Randomize run order. Where possible, have a maintainer assess results without knowing the group.
+
+**Same product source, different guidance only.** For each task, control and treatment runs start from the same product source revision: the revision before the historical task was implemented. The only difference is the agent guidance under evaluation: `AGENTS.md`, `.agents/skills/`, `docs/agents/`, and the OKF pages and MR templates that the pilot changed. The control uses the pre-pilot content of those files. The treatment replaces them with the pilot content. Record both commit SHAs, and confirm with `git diff --stat <control-sha> <treatment-sha>` that only guidance paths differ. Do not only disable skill discovery, because the pilot tells agents to read skill files directly as a fallback. If pilot guidance refers to source or OKF content that does not exist at the task revision, record this as a limitation of that task; do not change product source to fit the guidance.
+
+**Record expectations before the first run.** Before any run starts, commit an evaluation record (a Backlog task or a document under `docs/agents/`) that states, for each task: the expected outcome, the acceptance criteria, the known defects or review findings, the scoring rules for every metric below, and the P0–P3 severity definitions. Record its commit SHA in every run result. Do not change it after the first run. If a change is necessary, record it as a deviation with its reason and the runs it affects.
+
+**Isolate every implementation run.** Each run uses its own Git worktree created from the recorded revision, and its own runtime state: database, preview ports and processes, agent session, and agent memory or notes. The Nix store may be shared because its outputs are content-addressed.
+
+**Keep runs blind to each other.** An agent must not be able to read the results, solutions, or review findings from other runs or from the historical task. Keep run outputs and scores outside every run's worktree and home directory. Do not push run branches to a remote that other runs can fetch. The run repository must not contain the historical solution commit or later commits, and the agent must not have access to the historical MR or its review.
 
 | Metric | Priority |
 | --- | --- |
@@ -55,4 +67,6 @@ Use three historical tasks with known correct outcomes and known review findings
 | Skill selection accuracy: the expected skills loaded and no irrelevant skills loaded | Diagnostic |
 | Tokens, tool calls, and elapsed time | Secondary |
 
-Correctness outweighs cost: a run that uses more tokens and has fewer defects is an improvement. Use the results to revise the pilot skills or expand the collection.
+Correctness and mandatory rule compliance take precedence over token consumption and execution time. A run that uses more tokens or time and has fewer defects or rule violations is an improvement. Compare cost only between runs with equal primary results.
+
+Three repetitions per condition give preliminary engineering evidence, not strong statistical conclusions. Report the result of every run, not only averages, and do not claim statistical significance. A consistent difference across all three tasks justifies a decision to revise the pilot skills or to expand the collection; a mixed result justifies more runs. Skill effectiveness stays unverified until this comparison is complete. Expanding the collection beyond the five pilot skills requires this evidence or explicit maintainer approval.

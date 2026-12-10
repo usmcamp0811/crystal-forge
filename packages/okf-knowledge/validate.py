@@ -156,14 +156,32 @@ def parse_taxonomy(conventions: Path) -> set[str]:
 
 
 def iter_links(text: str):
-    """Yields inline, reference, image, and HTML resource links outside code."""
+    """Yields inline, reference, image, and HTML resource links.
+
+    Links in fenced code, inline code, and HTML comments are not rendered, so
+    they are not yielded. HTML comments may span lines; line numbers of the
+    remaining links stay exact.
+    """
     definitions: dict[str, str] = {}
     visible_lines: list[str] = []
     in_fence = False
+    in_comment = False
     for lineno, line in enumerate(text.splitlines(), 1):
+        if in_comment:
+            end = line.find("-->")
+            if end == -1:
+                visible_lines.append("")
+                continue
+            line = line[end + 3:]
+            in_comment = False
         # Markdown blockquotes may contain fenced code. Remove quote markers
         # before fence detection so quoted HTML examples remain literal code.
         line = re.sub(r"^\s*(?:>\s*)+", "", line)
+        if not in_fence:
+            line = re.sub(r"<!--.*?-->", "", line)
+            start = line.find("<!--")
+            if start != -1:
+                line, in_comment = line[:start], True
         if FENCE.match(line):
             in_fence = not in_fence
             visible_lines.append("")
@@ -607,10 +625,23 @@ def check_agent_guidance(report: Report, repo_root: Path,
     follow the Agent Skills format: each skill is `.agents/skills/<name>/SKILL.md`
     with a frontmatter `name` equal to `<name>` and a non-empty `description`.
     `AGENTS.md` must link every skill so agents can find it from governance.
+    Only a rendered Markdown link that resolves to the `SKILL.md` file counts;
+    a plain-text path, or a link in code or an HTML comment, does not.
+    Every Markdown file in the skills and in `docs/agents/` (including nested
+    runbooks) must have valid links and anchors.
     """
     skills_dir = repo_root / ".agents" / "skills"
     agents_md = repo_root / "AGENTS.md"
-    agents_text = agents_md.read_text(encoding="utf-8") if agents_md.is_file() else ""
+    linked: set[Path] = set()
+    if agents_md.is_file():
+        for is_image, _label, target, _line in iter_links(agents_md.read_text(encoding="utf-8")):
+            if is_image or target.startswith("#") or re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", target):
+                continue
+            linked.add((repo_root / unquote(urlsplit(target).path)).resolve())
+    skill_dirs = sorted(p for p in skills_dir.iterdir() if p.is_dir()) if skills_dir.is_dir() else []
+    for directory in skill_dirs:
+        if not (directory / "SKILL.md").is_file():
+            report.error(directory.relative_to(repo_root), "skill directory has no SKILL.md entry point")
     names: dict[str, Path] = {}
     for skill in sorted(skills_dir.glob("*/SKILL.md")) if skills_dir.is_dir() else []:
         rel = skill.relative_to(repo_root)
@@ -636,11 +667,11 @@ def check_agent_guidance(report: Report, repo_root: Path,
         description = fm.get("description")
         if not isinstance(description, str) or not description.strip() or len(description) > 1024:
             report.error(rel, "skill description must be a non-empty string of at most 1024 characters")
-        if f".agents/skills/{directory}/SKILL.md" not in agents_text:
-            report.error(rel, "skill is not linked from AGENTS.md")
+        if skill.resolve() not in linked:
+            report.error(rel, "skill is not linked from AGENTS.md with a Markdown link to its SKILL.md")
     guidance = [agents_md] if agents_md.is_file() else []
     guidance += sorted(skills_dir.rglob("*.md")) if skills_dir.is_dir() else []
-    guidance += sorted((repo_root / "docs" / "agents").glob("*.md"))
+    guidance += sorted((repo_root / "docs" / "agents").rglob("*.md"))
     for path in guidance:
         check_links(report, path, path.relative_to(repo_root), repo_root, slug_cache)
 

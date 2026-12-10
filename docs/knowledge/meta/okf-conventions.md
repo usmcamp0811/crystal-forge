@@ -337,8 +337,11 @@ catalog entry in the bundle with a description and implementation status.
   version declaration and root bundle metadata, links,
   asset paths, manifest completeness, the diagram ledger, Mermaid syntax parsing,
   and the absence of absolute paths. It also checks agent guidance outside the
-  bundle: skill names, descriptions, and `AGENTS.md` links, and links and
-  anchors in `AGENTS.md`, `.agents/skills/`, and `docs/agents/`. The CI preservation job compares source
+  bundle: skill names, descriptions, a `SKILL.md` in every skill directory, a
+  Markdown link from `AGENTS.md` to every `SKILL.md`, and links and anchors in
+  `AGENTS.md`, `.agents/skills/`, and `docs/agents/` (including subdirectories).
+  Links in code blocks, inline code, and HTML comments are not rendered, so the
+  validator ignores them. The CI preservation job compares source
   blocks against the immutable MR merge-base after fetching the required Git
   object; the pure Nix build does not depend on Git history or the network.
 - Do not add a concept without adding it to a group index.
