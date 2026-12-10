@@ -340,6 +340,7 @@ catalog entry in the bundle with a description and implementation status.
   bundle: skill names, descriptions, a `SKILL.md` in every skill directory, a
   Markdown link from `AGENTS.md` to every `SKILL.md`, and links and anchors in
   `AGENTS.md`, `.agents/skills/`, and `docs/agents/` (including subdirectories).
+  Each local `instructions` path in `opencode.json` must exist.
   Links in code blocks, inline code, and HTML comments are not rendered, so the
   validator ignores them. The CI preservation job compares source
   blocks against the immutable MR merge-base after fetching the required Git

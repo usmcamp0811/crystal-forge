@@ -25,6 +25,7 @@ import argparse
 import datetime as dt
 import fnmatch
 import hashlib
+import json
 import os
 import re
 import sys
@@ -674,6 +675,35 @@ def check_agent_guidance(report: Report, repo_root: Path,
     guidance += sorted((repo_root / "docs" / "agents").rglob("*.md"))
     for path in guidance:
         check_links(report, path, path.relative_to(repo_root), repo_root, slug_cache)
+    check_opencode_instructions(report, repo_root)
+
+
+def check_opencode_instructions(report: Report, repo_root: Path) -> None:
+    """Checks that each local `instructions` entry in `opencode.json` exists.
+
+    OpenCode loads these files into every agent session. A missing file is
+    skipped without an error, so a stale path silently drops guidance. URL and
+    glob entries are not checked.
+    """
+    config = repo_root / "opencode.json"
+    if not config.is_file():
+        return
+    try:
+        data = json.loads(config.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        report.error("opencode.json", f"invalid JSON: {exc}")
+        return
+    instructions = data.get("instructions", []) if isinstance(data, dict) else []
+    if not isinstance(instructions, list):
+        report.error("opencode.json", "instructions must be a list of paths")
+        return
+    for entry in instructions:
+        if not isinstance(entry, str):
+            report.error("opencode.json", f"instructions entry must be a string, got {entry!r}")
+        elif re.match(r"^[A-Za-z][A-Za-z0-9+.-]*:", entry) or any(c in entry for c in "*?["):
+            continue
+        elif not (repo_root / entry).is_file():
+            report.error("opencode.json", f"instructions file {entry!r} does not exist")
 
 
 def main() -> int:

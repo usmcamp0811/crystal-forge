@@ -13,6 +13,9 @@ This guide sets mandatory rules. Skills describe how to do the work. [OKF](docs/
 | Change browser-visible behavior or a Web UI component | [`cf-implement-ui`](.agents/skills/cf-implement-ui/SKILL.md) |
 | Change an integration contract, fixture, assertion, or visual baseline | [`cf-integration-test`](.agents/skills/cf-integration-test/SKILL.md) |
 | Independently review an MR or branch | [`cf-review-merge-request`](.agents/skills/cf-review-merge-request/SKILL.md) |
+| Create, correct, consolidate, or remove agent guidance | [`cf-maintain-agent-guidance`](.agents/skills/cf-maintain-agent-guidance/SKILL.md) |
+
+You must load [`cf-maintain-agent-guidance`](.agents/skills/cf-maintain-agent-guidance/SKILL.md) when a code change makes agent guidance inaccurate, a review finds a guidance defect, you find contradictory, obsolete, or duplicated instructions, a recurring failure suggests a guidance gap, or a maintainer asks to create, revise, consolidate, or remove a skill. Do not audit all guidance after every task. You may report guidance defects and propose corrections at any time. You may change guidance only within the authorized task scope; record other defects in Backlog. No guidance change may grant permissions, weaken governance, remove verification, change merge authorization, relax database or remote-build safety, or expand task scope without explicit maintainer authorization.
 
 ## Scope and task ownership
 

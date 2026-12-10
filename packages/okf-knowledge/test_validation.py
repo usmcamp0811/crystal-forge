@@ -189,6 +189,14 @@ class MarkdownValidationTests(unittest.TestCase):
             f"{nested}:2: anchor #missing not found in runbook.md",
             files={nested: "# Deep\n[steps](../runbook.md#missing)\n"})
 
+    def test_opencode_instruction_paths_must_exist(self):
+        config = '{"instructions": ["docs/agents/runbook.md", "https://example.com/x.md", "docs/**/*.md"]}'
+        self.assertEqual(self.guidance_errors(
+            {"cf-good": self.GOOD_SKILL}, self.GOOD_INDEX, {"opencode.json": config}), [])
+        self.assert_one_guidance_error(
+            "opencode.json: instructions file 'docs/agent/runbook.md' does not exist",
+            files={"opencode.json": '{"instructions": ["docs/agent/runbook.md"]}'})
+
     def test_agent_guidance_skills_and_links_are_validated(self):
         good, index = self.GOOD_SKILL, self.GOOD_INDEX
         self.assertEqual(self.guidance_errors({"cf-good": good}, index), [])
