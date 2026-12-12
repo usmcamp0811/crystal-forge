@@ -224,7 +224,7 @@ class Site:
 <button id="nav-toggle" type="button" aria-controls="document-nav" aria-expanded="false" hidden>Browse docs</button></header>
 <div class="layout"><nav id="document-nav" class="side" aria-label="Documents">{navigation or self.navigation(output)}</nav>
 <main id="main">{body}</main></div><footer>Built from canonical knowledge and generated reference bundles.
-<a href="{esc(self.repository_url)}">Repository</a> · Open Knowledge Format 0.2 ·
+<a href="{esc(self.repository_url)}">Repository</a> · Open Knowledge Format 0.3 ·
 <a href="{up}assets/renderer-attribution.txt">Renderer attribution and license</a></footer></body></html>'''
 
     def page_html(self, page):

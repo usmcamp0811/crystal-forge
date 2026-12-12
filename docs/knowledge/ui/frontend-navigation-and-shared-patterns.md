@@ -1,7 +1,7 @@
 ---
 type: UI Design
 title: "Web UI navigation, shared components, responsive behavior, and structure"
-description: "Covers the sidebar navigation and route mapping, shared loading/error/modal/form patterns, responsive breakpoints, the web UI file layout, the steps for adding a view, and the route summary table."
+description: "Describes Web UI navigation, routes, shared states and controls, responsive breakpoints, and source layout, with a link to the implementation skill."
 tags:
   - crystal-forge
   - ui
@@ -176,11 +176,7 @@ flowchart TB
 
 ## Adding a New View
 
-1. **Create the view** in `views/` and declare it in `views/mod.rs`.
-2. **Add the route** to the `Route` enum in `routes.rs`, with its page title.
-3. **Add the nav item** in `components/layout/sidebar.rs`. Add it to the mobile drawer list as well.
-4. **Add API functions** in `api/client.rs`, with matching DTOs in `api/models.rs`.
-5. **Add an adapter** (`<domain>/adapter.rs`) when the view needs state mapping that does not belong in markup.
+Use the [`cf-implement-ui` skill](../../../.agents/skills/cf-implement-ui/SKILL.md) for the view, route, navigation, preview, and verification procedure.
 
 ## Summary Table
 

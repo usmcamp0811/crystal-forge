@@ -49,6 +49,10 @@ cargo sqlx prepare
 
 Use repository helpers such as `sqlx-prepare` when they encode additional required configuration. Confirm their current behavior before relying on them.
 
+SQLx preparation compiles locally. It is one of the two local-compilation exceptions in [`AGENTS.md`](../../AGENTS.md#verification). Run it only from the task worktree against a verified isolated database. Do not use the SQLx shell for other Cargo commands; verify the result with a farm build.
+
+The Nix server build reads `packages/default/.sqlx`. The crate-level `packages/default/crates/cf-server/.sqlx` has a different file list (TASK-451). Recorded task evidence uses `cd packages/default && cargo sqlx prepare --workspace`. Confirm that the changed records land in `packages/default/.sqlx`, then stage them so the Git-backed flake can see them. Runtime `sqlx::query` and `query_as` calls without macros do not use offline metadata.
+
 Do not prepare metadata against:
 
 - A shared developer database
@@ -72,7 +76,9 @@ Never print credentials embedded in `DATABASE_URL`. Redact secrets while retaini
 ## Schema changes
 
 - Add a new migration using repository naming and ordering conventions.
+- Choose the next number after the highest in `dev`, all open MRs, and active worktrees, including the stack predecessor. If numbers collide, stop and ask the user. Numbering continues upward until a future 1.0.0 release consolidates the migrations.
 - Do not rewrite an applied migration unless the repository explicitly permits it and the active task requires it.
+- Never renumber, rename, or edit a committed migration in an MR slice, even if unmerged: slices may already have been deployed to the dev server. Apply review corrections in a new migration.
 - Exercise both migration application and the affected runtime behavior.
 - Consider upgrade compatibility for existing installations, not only a fresh database.
 - Update checked-query metadata after the migration is applied locally.
@@ -84,6 +90,7 @@ Before review, confirm:
 - Required migrations apply successfully.
 - SQLx preparation succeeds.
 - Generated metadata changes are included and limited to intended queries.
-- Relevant tests/builds pass in offline mode where production builds depend on it.
+- The farm build of `cf-server-core-drv` passes with the staged metadata. Its check phase runs the server unit tests.
+- Database-backed tests (`cf-server/tests/*.rs` `#[sqlx::test]` targets and selected `#[ignore]` library tests) run only through the database-test launchers, which compile locally. Agents must not run them locally. Use the exact-head GitLab results of every applicable [database-test selection](verification.md#database-test-selections), or report them unverified. `database-tests` and `database-launcher-tests` run different selections. A new `tests/` target or ignored test runs only after it is added to the applicable selection list.
 
 If metadata cannot be generated or verified, do not move the task to `Review`.

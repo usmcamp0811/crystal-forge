@@ -49,6 +49,14 @@ class MarkdownValidationTests(unittest.TestCase):
         targets = [entry[2] for entry in links]
         self.assertEqual(targets, ["images/a%20b.svg#part", "images/x.svg", "other.md#section"])
 
+    def test_html_comments_hide_links_and_keep_line_numbers(self):
+        links = list(validate.iter_links(
+            "<!-- [a](a.md) --> [b](b.md)\n<!--\n[c](c.md)\n--> [d](d.md)\n"
+            "```html\n<!-- [e](e.md)\n```\n[f](f.md)\n"
+        ))
+        self.assertEqual([(entry[2], entry[3]) for entry in links],
+                         [("b.md", 1), ("d.md", 4), ("f.md", 8)])
+
     def test_blockquoted_html_fence_is_not_a_live_resource(self):
         links = list(validate.iter_links(
             '> ```html\n'
@@ -67,6 +75,181 @@ class MarkdownValidationTests(unittest.TestCase):
             report = validate.Report()
             validate.check_links(report, source, Path("docs/source.md"), root, {})
             self.assertEqual(len(report.errors), 3, report.errors)
+
+    def root_index_errors(self, frontmatter: str) -> list[str]:
+        with tempfile.TemporaryDirectory() as temp:
+            bundle = Path(temp)
+            (bundle / "index.md").write_text(f"---\n{frontmatter}---\n\n# Bundle\n")
+            report = validate.Report()
+            validate.check_index(report, bundle / "index.md", Path("index.md"), bundle, True)
+            return report.errors
+
+    def test_root_index_requires_quoted_okf_0_3_and_allows_bundle_metadata(self):
+        self.assertEqual(self.root_index_errors(
+            'okf_version: "0.3"\ntitle: Bundle\ndescription: One line.\n'
+            'license: Apache-2.0\nx-crystal-forge-owner: docs\n'), [])
+        self.assertEqual(len(self.root_index_errors('okf_version: "0.2"\n')), 1)
+        self.assertEqual(len(self.root_index_errors("okf_version: 0.3\n")), 1)
+        self.assertEqual(len(self.root_index_errors('okf_version: "0.3"\ntitle: ""\n')), 1)
+        self.assertEqual(len(self.root_index_errors('okf_version: "0.3"\nokf_version: "0.3"\n')), 1)
+
+    def test_duplicate_frontmatter_keys_are_rejected(self):
+        with self.assertRaises(validate.yaml.YAMLError):
+            validate.load_frontmatter("type: Component\ntitle: A\ntitle: B\n")
+        with self.assertRaises(validate.yaml.YAMLError):
+            validate.load_frontmatter("generated:\n  by: a/1\n  by: b/2\n")
+        self.assertEqual(validate.load_frontmatter("type: Component\n"), {"type": "Component"})
+
+    def test_unhashable_and_merge_keys_are_reported_as_yaml_errors(self):
+        # Both must raise yaml.YAMLError (not TypeError) so callers report
+        # invalid frontmatter instead of crashing.
+        with self.assertRaisesRegex(validate.yaml.YAMLError, "unhashable"):
+            validate.load_frontmatter("? [a, b]\n: 1\n")
+        with self.assertRaisesRegex(validate.yaml.YAMLError, "merge key"):
+            validate.load_frontmatter("base: &b {x: 1}\nchild:\n  <<: *b\n  y: 2\n")
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            concept = root / "concept.md"
+            concept.write_text("---\n? [a, b]\n: 1\n---\n# C\n")
+            report = validate.Report()
+            self.assertIsNone(validate.check_concept(report, concept, Path("concept.md"), set(), root))
+            self.assertEqual(len(report.errors), 1, report.errors)
+            self.assertIn("invalid YAML frontmatter", report.errors[0])
+
+    GOOD_SKILL = ("---\nname: cf-good\ndescription: Does one thing. Use when needed.\n---\n"
+                  "# Good\n[runbook](../../../docs/agents/runbook.md#steps)\n")
+    GOOD_INDEX = "[good](.agents/skills/cf-good/SKILL.md)\n"
+
+    def guidance_errors(self, skills: dict[str, str], agents_md: str,
+                        files: dict[str, str] | None = None) -> list[str]:
+        """Runs check_agent_guidance on a temporary repository.
+
+        `skills` maps a skill directory to its SKILL.md text. `files` adds
+        other repository-relative files, such as nested runbooks.
+        """
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "docs/agents").mkdir(parents=True)
+            (root / "docs/agents/runbook.md").write_text("# Runbook\n\n## Steps\n")
+            (root / "AGENTS.md").write_text(agents_md)
+            for directory, text in skills.items():
+                (root / ".agents/skills" / directory).mkdir(parents=True)
+                (root / ".agents/skills" / directory / "SKILL.md").write_text(text)
+            for rel, text in (files or {}).items():
+                (root / rel).parent.mkdir(parents=True, exist_ok=True)
+                (root / rel).write_text(text)
+            report = validate.Report()
+            validate.check_agent_guidance(report, root, {})
+            return report.errors
+
+    def assert_one_guidance_error(self, expected: str, skills: dict[str, str] | None = None,
+                                  agents_md: str | None = None,
+                                  files: dict[str, str] | None = None) -> None:
+        errors = self.guidance_errors(
+            {"cf-good": self.GOOD_SKILL} if skills is None else skills,
+            self.GOOD_INDEX if agents_md is None else agents_md,
+            files,
+        )
+        self.assertEqual(len(errors), 1, errors)
+        self.assertIn(expected, errors[0])
+
+    def test_markdown_link_to_skill_satisfies_agents_md_index(self):
+        self.assertEqual(self.guidance_errors({"cf-good": self.GOOD_SKILL}, self.GOOD_INDEX), [])
+        table = "| Work | Skill |\n| --- | --- |\n| Any | [`cf-good`](.agents/skills/cf-good/SKILL.md) |\n"
+        self.assertEqual(self.guidance_errors({"cf-good": self.GOOD_SKILL}, table), [])
+
+    def test_unrendered_skill_path_does_not_satisfy_agents_md_index(self):
+        not_linked = "is not linked from AGENTS.md"
+        cases = {
+            "plain-text path": "Read .agents/skills/cf-good/SKILL.md first.\n",
+            "HTML comment": "<!-- [good](.agents/skills/cf-good/SKILL.md) -->\n",
+            "multi-line HTML comment": "<!--\n[good](.agents/skills/cf-good/SKILL.md)\n-->\n",
+            "fenced code block": "```md\n[good](.agents/skills/cf-good/SKILL.md)\n```\n",
+        }
+        for label, agents_md in cases.items():
+            with self.subTest(label):
+                self.assert_one_guidance_error(not_linked, agents_md=agents_md)
+
+    def test_skill_directory_without_skill_md_is_rejected(self):
+        # No document references the directory; it must still be reported.
+        self.assert_one_guidance_error(
+            ".agents/skills/cf-orphan: skill directory has no SKILL.md entry point",
+            files={".agents/skills/cf-orphan/references/notes.md": "# Notes\n"},
+        )
+
+    def test_nested_runbook_links_and_anchors_are_validated(self):
+        nested = "docs/agents/nested/deep.md"
+        self.assertEqual(self.guidance_errors(
+            {"cf-good": self.GOOD_SKILL}, self.GOOD_INDEX,
+            {nested: "# Deep\n[steps](../runbook.md#steps)\n"}), [])
+        self.assert_one_guidance_error(
+            f"{nested}:2: broken link target 'missing.md'",
+            files={nested: "# Deep\n[gone](missing.md)\n"})
+        self.assert_one_guidance_error(
+            f"{nested}:2: anchor #missing not found in runbook.md",
+            files={nested: "# Deep\n[steps](../runbook.md#missing)\n"})
+
+    def test_opencode_instruction_paths_must_exist(self):
+        config = '{"instructions": ["docs/agents/runbook.md", "https://example.com/x.md", "docs/**/*.md"]}'
+        self.assertEqual(self.guidance_errors(
+            {"cf-good": self.GOOD_SKILL}, self.GOOD_INDEX, {"opencode.json": config}), [])
+        self.assert_one_guidance_error(
+            "opencode.json: instructions file 'docs/agent/runbook.md' does not exist",
+            files={"opencode.json": '{"instructions": ["docs/agent/runbook.md"]}'})
+
+    def test_agent_guidance_skills_and_links_are_validated(self):
+        good, index = self.GOOD_SKILL, self.GOOD_INDEX
+        self.assertEqual(self.guidance_errors({"cf-good": good}, index), [])
+        cases = {
+            "name mismatch": ({"cf-good": good.replace("name: cf-good", "name: cf-other")}, index),
+            "bad name": ({"cf-good": good.replace("name: cf-good", "name: CF_Good")}, index),
+            "no description": ({"cf-good": good.replace("description: Does one thing. Use when needed.\n", "")}, index),
+            "not in AGENTS.md": ({"cf-good": good}, "# Guide\n"),
+            "broken anchor": ({"cf-good": good.replace("#steps", "#missing")}, index),
+            "broken AGENTS.md link": ({"cf-good": good}, index + "[gone](.agents/skills/cf-gone/SKILL.md)\n"),
+            "no frontmatter": ({"cf-good": "# Good\n"}, index),
+        }
+        for label, (skills, agents_md) in cases.items():
+            with self.subTest(label):
+                self.assertEqual(len(self.guidance_errors(skills, agents_md)), 1, label)
+
+    def test_actor_convention_accepts_okf_0_3_team_scheme(self):
+        for actor in ("human:alice", "team:docs", "process:ci", "opencode/claude-5"):
+            self.assertTrue(validate.ACTOR.match(actor), actor)
+        self.assertFalse(validate.ACTOR.match("alice"))
+
+    def test_agent_skills_need_no_manifest_entry_but_other_documents_do(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            bundle = root / "docs/knowledge"
+            manifest = bundle / "meta/migration-manifest"
+            manifest.mkdir(parents=True)
+            (manifest / "group.md").write_text(
+                "| Original | Destination | Action | Coverage |\n"
+                "| --- | --- | --- | --- |\n"
+                "| `docs/kept.md` | kept in place | retained | complete |\n"
+            )
+            for path in (
+                "docs/kept.md",
+                ".agents/skills/cf-example/SKILL.md",
+                ".agents/skills/cf-example/references/patterns.md",
+                "docs/agents/runbook.md",
+                "docs/stray.md",
+                "notes/.agents/skills/lookalike.md",
+            ):
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                (root / path).write_text("# Document\n")
+            report = validate.Report()
+            validate.check_manifest(report, bundle, root)
+            missing = sorted(e for e in report.errors if e.endswith("has no manifest entry"))
+            self.assertEqual(
+                missing,
+                [
+                    "meta/migration-manifest: docs/stray.md has no manifest entry",
+                    "meta/migration-manifest: notes/.agents/skills/lookalike.md has no manifest entry",
+                ],
+                report.errors,
+            )
 
     def test_prose_reflow_keeps_punctuation_and_order(self):
         self.assertTrue(coverage.preserved("One, two; three!", ["One,\ntwo; three!"]))

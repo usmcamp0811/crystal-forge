@@ -93,28 +93,24 @@ binary; the `agent` output joins `cf-agent` and `cf-keygen`.
 
 ## Targeted Cargo checks
 
+Agents compile only on the remote build farm; see the [verification runbook](../../agents/verification.md). Each component derivation compiles one crate and runs its tests in the check phase:
+
 ```bash
-# Check only the agent (no SQLx, Axum, or server deps compiled):
-SQLX_OFFLINE=true cargo check -p cf-agent --all-targets --manifest-path packages/default/Cargo.toml
+# Agent only (no SQLx, Axum, or server dependencies):
+nix build .#default.cf-agent-drv -L
 
-# Check only the builder:
-SQLX_OFFLINE=true cargo check -p cf-builder --all-targets --manifest-path packages/default/Cargo.toml
+# Builder only:
+nix build .#default.cf-builder-drv -L
 
-# Check only the server:
-SQLX_OFFLINE=true cargo check -p cf-server --all-targets --manifest-path packages/default/Cargo.toml
+# Server core: server lib/bin tests plus cf-config, cf-protocol,
+# and the three export test targets:
+nix build .#default.cf-server-core-drv -L
 
-# Check the key generation utility:
-cargo check -p cf-keygen --manifest-path packages/default/Cargo.toml
-
-# Check all workspace members:
-SQLX_OFFLINE=true cargo check --workspace --all-targets --manifest-path packages/default/Cargo.toml
-
-# Run targeted tests:
-SQLX_OFFLINE=true cargo test -p cf-agent --manifest-path packages/default/Cargo.toml
-SQLX_OFFLINE=true cargo test -p cf-builder --manifest-path packages/default/Cargo.toml
-SQLX_OFFLINE=true cargo test -p cf-protocol --manifest-path packages/default/Cargo.toml
-SQLX_OFFLINE=true cargo test -p cf-config --manifest-path packages/default/Cargo.toml
+# Key generation utility:
+nix build .#default.cf-keygen-drv -L
 ```
+
+`cf-server-drv`, which embeds the Web UI, sets `doCheck = false`. The `.#server` aggregate therefore does not run the server unit tests. Database-backed server tests run in the GitLab `database-tests` and `database-launcher-tests` jobs, which run different selections; see the [database-test selections](../../agents/verification.md#database-test-selections).
 
 ## Targeted Nix builds
 

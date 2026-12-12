@@ -64,10 +64,11 @@ Remove this section if not applicable.
 
 ## Automated
 
-- [ ] nix flake check passes
-- [ ] cargo test passes
-- [ ] cargo clippy -- -D warnings passes
-- [ ] cargo fmt -- --check passes
+- [ ] Affected component derivations build on the farm; their check phases run unit tests (server: `cf-server-core-drv`; agent and builder: their `-drv`; Web UI: `web-ui`)
+- [ ] Owning integration scenarios pass at this revision (or link exact-head CI)
+- [ ] Every applicable database-test selection passes at the exact head: `database-tests` (state machine and server `tests/` targets) and/or `database-launcher-tests` (CVE and dashboard visibility)
+- [ ] `nix flake check --keep-going` passes, if required by the task or scope
+- [ ] `cargo fmt -- --check` passes
 
 ## Manual
 
