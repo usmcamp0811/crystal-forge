@@ -59,9 +59,10 @@ Examples:
 
 Automated:
 
-- nix flake check
-- cargo test
-- cargo clippy -- -D warnings
+- Farm builds of the affected component derivations (check phases run unit tests)
+- Owning integration scenarios
+- Applicable database-test selections (`database-tests` and/or `database-launcher-tests` CI jobs), if database-backed behavior changes
+- `nix flake check --keep-going`, if required by the scope
 
 Manual:
 

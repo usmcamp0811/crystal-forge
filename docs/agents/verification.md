@@ -2,19 +2,24 @@
 
 Verification must prove the active task's acceptance criteria while remaining proportional to risk. Run project commands through `nix develop`.
 
-The examples below reflect common Crystal Forge targets. Confirm current flake attributes and package manifests before using them; repository definitions are authoritative.
+The examples below reflect common Crystal Forge targets. Confirm current flake attributes and package manifests before using them; repository definitions are authoritative. The [remote build rules](../../AGENTS.md#verification) take precedence over any local compilation examples in this guide.
+
+## Remote build farm
+
+Use `nix config show` to confirm `max-jobs = 0` and `builders` points to the configured farm (normally `/etc/nix/machines`). Use `nix build` on the affected package or check; the package's `checkPhase` runs its tests on the farm. If transport fails, retry and report a persistent transport error separately from a check failure. For a failed check phase, report the failing test names. Do not switch to local compilation.
 
 ## Baseline matrix
 
 | Change | Expected verification |
 | --- | --- |
 | Rust formatting | `nix develop -c cargo fmt --manifest-path <manifest> -- --check` |
-| Server/agent/builder logic | Targeted tests for the affected package or module, then the relevant Nix package build |
-| Dioxus state or component logic | Web UI formatting and targeted tests, then `nix build .#web-ui` |
-| User-visible UI | Relevant UI tests, the owning integration scenario, and screenshot (see "Integration owners" below) |
-| API contract shared across components | Tests/builds for every affected producer and consumer |
-| SQLx checked query | SQLx preparation plus affected server tests/build |
-| Migration/schema | Migration against isolated dev DB, SQLx preparation, and affected integration tests |
+| Server/agent/builder logic | Farm build of the affected component derivation (`cf-server-core-drv`, `cf-agent-drv`, `cf-builder-drv`); its check phase runs the unit tests |
+| Database-backed server behavior | Exact-head GitLab results of every applicable [database-test selection](#database-test-selections) (`database-tests`, `database-launcher-tests`); agents do not run the local launchers |
+| Dioxus state or component logic | Web UI formatting, then `nix build .#web-ui -L`; its check phase runs the Web UI unit tests (`doCheck` evaluates to `true` through `buildRustPackage`'s `cargoCheckHook`), and a test failure fails the build |
+| User-visible UI | Task preview during work, then the owning integration scenario and screenshot (see "Integration owners" below) |
+| API contract shared across components | Farm builds for every affected producer and consumer |
+| SQLx checked query | SQLx preparation (an authorized local exception), then the farm `cf-server-core-drv` build |
+| Migration/schema | Migration against the isolated preview DB, SQLx preparation, the `cf-server-core-drv` build, the applicable database-test selections, and Upgrade when supported old data is affected |
 | Nix package or module | Targeted Nix build/check; full flake check if impact is cross-cutting |
 | CI/release behavior | Relevant local equivalent and `nix flake check --keep-going` |
 
@@ -24,10 +29,10 @@ Use the subset applicable to the change:
 
 ```bash
 nix develop -c cargo fmt --manifest-path packages/default/Cargo.toml -- --check
-nix develop -c cargo test --manifest-path packages/default/Cargo.toml
 nix develop -c cargo fmt --manifest-path packages/web-ui/Cargo.toml -- --check
-nix develop -c cargo test --manifest-path packages/web-ui/Cargo.toml
-nix build .#packages.x86_64-linux.server --no-link
+nix build .#packages.x86_64-linux.default.cf-server-core-drv --no-link
+nix build .#packages.x86_64-linux.default.cf-agent-drv --no-link
+nix build .#packages.x86_64-linux.default.cf-builder-drv --no-link
 nix build .#packages.x86_64-linux.web-ui --no-link
 nix build .#checks.x86_64-linux.integration-access --no-link
 nix build .#ui-screenshots --no-link
@@ -41,7 +46,7 @@ Do not blindly run every command. Confirm the current attribute names with `nix 
 
 ### Targeted confidence
 
-Use during implementation for isolated logic or a small component. Run formatting and the smallest relevant test selection.
+Use during implementation for isolated logic or a small component. Run the formatting check and the farm build of the affected component derivation.
 
 For a supported browser workflow, start `run-ui-dev` once and use the existing
 browser harness directly:
@@ -85,8 +90,9 @@ Owners, scenarios, status, and legacy retirement are in the
 ```bash
 # One scenario (gate): fails unless every case passes.
 nix build .#checks.x86_64-linux.integration-access.scenarios.lifecycle-local-bootstrap -L
-# Evidence of the same run, including after a failure (never a gate).
-nix build .#checks.x86_64-linux.integration-access.scenarios.lifecycle-local-bootstrap.run -L
+# Evidence path of the same run (never a gate). After a failure, inspect only an
+# existing path; do not build `.run`, which can rerun the VM and replace the evidence.
+nix eval --raw .#checks.x86_64-linux.integration-access.scenarios.lifecycle-local-bootstrap.run.outPath
 # Every registered Access scenario gate.
 nix build .#checks.x86_64-linux.integration-access -L --keep-going
 ```
@@ -97,6 +103,8 @@ attribute set and uses normal `pkgs.linkFarm` aggregation to build all registere
 scenario gates. Meaningful WIP checks may be discoverable; there is no
 completeness flag. A passing registered subset does not prove missing
 obligations.
+
+Keep scenarios, fixtures, and assets under `checks/integration-<owner>/`. Reuse the shared harness in `lib/integration-test/`. Keep core-only evaluator and CA checks out of the embedded build. Developer tools remain package/app outputs.
 
 Implemented integration owners run automatically in GitLab and are required on
 merge requests and `main`. Each registered scenario gate is its own job in a
@@ -261,6 +269,35 @@ actual installed exporter output, five CF extension types and OpenSCAP; it does
 not claim XSD coverage for every custom-check variant. Build core before running
 the installed-fixture command. Evaluation alone does not realize its inputs.
 
+### Database-test selections
+
+The database-test launchers below compile Cargo test targets on the local host.
+Agents must not run them under the remote-build rule in
+[`AGENTS.md`](../../AGENTS.md#verification). Two GitLab jobs run them on merge
+requests and `main`:
+
+| Launcher | Selection list | GitLab job |
+| --- | --- | --- |
+| `state-machine-test` | `packages/devScripts/tests/state-machine-tests.sh` and `database-regressions.sh` (server `tests/` targets, `#[ignore]` library selections, migration rehearsals) | `database-tests` |
+| `cve-test` | `run-cve-processing-test` in `packages/devScripts/default.nix` | `database-launcher-tests` |
+| `dashboard-visibility-test` | `run-dashboard-visibility-tests` in `packages/devScripts/default.nix` | `database-launcher-tests` |
+
+Identify every selection that covers the changed behavior, then use its job
+result at the exact head. One job passing does not cover the other job's
+selections. Report a selection as unverified when its job did not run at that
+head. A new `cf-server/tests/` target or `#[ignore]` library test runs only after
+it is added to the applicable selection list. These jobs run for merge requests
+and `main`, not for ordinary branch pushes. An agent obtains them for a task
+branch by opening a Draft MR; see
+[`AGENTS.md`](../../AGENTS.md#review-and-completion).
+
+> **CI runner and maintainer procedure. Agents must not run the commands below.**
+> They disable remote builders and compile Cargo test targets on the local host,
+> which the remote-build rule in `AGENTS.md` forbids for agents. They describe
+> what the `database-tests` and `database-launcher-tests` jobs execute, and how
+> a human maintainer reproduces a CI failure. An agent reads the CI job result
+> and its artifacts instead.
+
 Prepare the launcher, SQLx environment and locked Cargo sources separately.
 Only this preparation phase permits network acquisition:
 
@@ -366,6 +403,11 @@ and coverage-bearing executable `objects/`. Normal installed component variants
 and ordinary developer builds remain uninstrumented.
 CI also runs installed XCCDF schema validation against the instrumented core
 output and merges its extra raw profiles into the core native bundle.
+
+> **CI runner and maintainer procedure.** Agents must not run the database
+> coverage commands below; they use the same locally compiling launchers. The
+> component `.coverage.profile` builds above are ordinary farm builds that an
+> agent may run.
 
 For a database owner, prepare its launcher, SQLx shell and locked Cargo inputs
 as above. Also prepare the pinned collector/tools before offline execution:

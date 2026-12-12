@@ -1,10 +1,12 @@
 ---
-okf_version: "0.2"
+okf_version: "0.3"
+title: Crystal Forge Knowledge Bundle
+description: Canonical maintainer-facing knowledge for Crystal Forge, covering architecture, components, APIs, data model, security, UI, operations, testing, and decisions.
 ---
 
 # Crystal Forge Knowledge Bundle
 
-The canonical knowledge corpus for Crystal Forge, following the Open Knowledge Format v0.2.
+The canonical knowledge corpus for Crystal Forge, following the Open Knowledge Format v0.3.
 
 ## Overview
 * [overview/](overview/index.md) - Product brief, system context, system overview, and project introduction. Open first for orientation on what Crystal Forge is and the problems it solves.

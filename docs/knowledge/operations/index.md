@@ -5,7 +5,7 @@
 # Operator Guide
 
 * [AI sprint planning and backlog grooming guide](ai-sprint-planning.md) - Defines the compressed AI-executed sprint model, roles, lifecycle, planning prompt, task format, task-design principles, risk rules, and sprint definition of done; open it when grooming a backlog or planning a sprint.
-* [Adding a New API Endpoint](adding-a-backend-api-endpoint.md) - Step-by-step developer guide for adding a backend API endpoint (DTO, query, handler, route, authorization) plus the source file organization used by the original specification.
+* [Adding a New API Endpoint](adding-a-backend-api-endpoint.md) - Backend API source layout, routing and authorization boundaries, and the endpoint implementation skill.
 * [After onboarding and next steps](onboarding-after-setup-and-next-steps.md) - Describes where to go after setup completes, how to reopen the coach, common first tasks (build, deploy, CVE results, add a system), and pointers to advanced documentation.
 * [Authentication modes and OIDC configuration examples](authentication-modes-and-oidc-configuration.md) - Shows the three server authentication modes (oidc, local, dev), a second OIDC configuration with claim mapping, and the matching environment variables; open it when configuring server sign-in.
 * [Backlog process documents](backlog-process-documents.md) - Pointer and status record for the Backlog.md Task Template document (doc-1), listing the sections every well-formed task description contains and where the retained file lives.

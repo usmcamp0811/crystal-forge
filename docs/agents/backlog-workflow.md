@@ -70,15 +70,31 @@ Requirements:
 
 Then move the task to `In Progress` and add the lock before editing application files.
 
+### Draft MR for CI
+
+Some required evidence, including the [database-test selections](verification.md#database-test-selections), runs only in merge-request CI. After implementation and farm verification, open a Draft MR to run exact-head CI. Record the Draft MR link in the task notes. The task stays `In Progress` and keeps its lock. A Draft MR does not declare review readiness. Fix CI failures on the task branch and recheck at the new head.
+
 ### Review
 
 Move the task to `Review` only after:
 
 - Implementation is complete.
-- Required verification passed.
-- An MR is open.
+- Required verification passed, including exact-head CI results.
+- The MR is marked ready (no longer Draft).
 - The MR link or identifier is in the task notes.
 - During this phase a human will review the code and deploy it to a dev/test server. You must never edit existing migrations during review.
+
+### Changes requested during review
+
+When a maintainer requests changes on a task in `Review`:
+
+1. Verify the existing lock and worktree before editing. If the lock was released or marked awaiting review, restore it to `LOCK: <agent-name-or-id> on <hostname> in <absolute-worktree-path>`. If another agent holds an active lock, stop and report it.
+2. Move the task back to `In Progress` and mark the MR as Draft. Add a task note that names the review findings being addressed.
+3. Treat all verification evidence from the reviewed head as invalid for the changed scope. Fix schema problems with a new migration; never edit a migration already on the branch.
+4. Push the fixes and rerun the affected farm checks and exact-head CI at the new head.
+5. When every required result passes at the new head, record how each finding was resolved or why it does not apply, mark the MR ready, update the lock, and move the task back to `Review`.
+
+To resume a task already in `Review` without new findings, verify the lock, worktree, and MR head, and change nothing. Do not move the task out of `Review` only because an agent session restarted.
 
 ### Completion
 

@@ -25,7 +25,7 @@ Use a branch containing the task identifier:
 TASK-ID-short-slug
 ```
 
-From an existing repository worktree, update knowledge of the designated base without modifying user work, then create the worktree. Normally the base is `dev`. For a slice of a stacked delivery, the base is the predecessor slice's branch (see "Stacked merge requests" in `AGENTS.md`):
+From an existing repository worktree, update knowledge of the designated base without modifying user work, then create the worktree. Normally the base is `dev`. For a slice of a stacked delivery, the base is the [predecessor slice's branch](#stacked-merge-requests):
 
 ```bash
 git worktree add -b TASK-ID-short-slug /absolute/path/to/TASK-ID-short-slug dev
@@ -79,3 +79,14 @@ git worktree prune
 ```
 
 Do not force removal of a dirty worktree without explicit user approval and a clear accounting of the uncommitted changes.
+
+## Stacked merge requests
+
+Split parent tasks with milestones, or work with independently reviewable changes, into a stack. Create a child task with its own acceptance criteria, branch, worktree, and Draft MR for each slice. Ask before starting a stack deeper than three unmerged MRs.
+
+1. Branch the bottom slice from `dev` and target `dev`. Branch each upper slice from its predecessor's head and target that predecessor. In the MR description, name its position and predecessor and state: `Stacked on !N; retarget to dev after !N merges`.
+2. Run every affected test target in full at each slice head. Record results in that slice's task. Record findings outside the slice as Backlog tasks and reference them in the MR's known limits.
+3. When a lower slice changes, rebase each dependent in order. Check its diff against the old head for unintended changes. If authorized to push, use `--force-with-lease` pinned to the previous remote head, never an unpinned force push.
+4. After the bottom MR merges, retarget the next MR to `dev`, rebase onto `dev`, and verify it again. Never merge a slice before its predecessor or without explicit user authorization.
+
+Follow the [migration numbering and immutability rules](database-safety.md#schema-changes) when a slice changes the schema.
