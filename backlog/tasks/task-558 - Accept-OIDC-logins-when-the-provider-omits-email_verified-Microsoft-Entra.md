@@ -1,9 +1,13 @@
 ---
 id: TASK-558
 title: Accept OIDC logins when the provider omits email_verified (Microsoft Entra)
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-16T23:58:54Z'
+updated_date: '2026-12-16T23:59:28Z'
+field_updated_at:
+  status: '2026-12-16T23:59:28.691Z'
+  content: '2026-12-16T23:59:28.691Z'
 labels: []
 dependencies: []
 priority: high
@@ -56,3 +60,10 @@ None.
 - [ ] #4 Unit and callback regression tests cover absent, false and true
 - [ ] #5 OKF security docs describe the tri-state rule and why it is safe
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+LOCK: OpenCode (claude-opus-5-5) on vm-agent in /home/mcamp/code/crystal-forge/TASK-558-entra-email-verified
+Decision (user, 2026-12-16): reject only explicit email_verified=false; accept absent/null. No config option.
+<!-- SECTION:NOTES:END -->
