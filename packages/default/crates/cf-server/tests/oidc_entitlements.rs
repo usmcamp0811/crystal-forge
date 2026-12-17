@@ -2049,12 +2049,15 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
                 403,
                 "Email not verified by OIDC provider - cannot create/link account",
             ),
+            // openidconnect parses the ID token claims while it exchanges the
+            // code; a non-boolean email_verified fails there, before
+            // validate_id_token runs, and the handler maps it to 500.
             (
                 "string-type-sub",
                 json!({"groups": [], "email_verified": "true"}),
                 &[],
-                401,
-                "ID token validation failed",
+                500,
+                "Failed to exchange authorization code for tokens",
             ),
             (
                 "missing-email-sub",

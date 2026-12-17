@@ -48,7 +48,8 @@ to the same internal role extraction path.
   test `callback_rejects_only_explicitly_unverified_email` in
   `cf-server/tests/oidc_entitlements.rs` sends signed ID tokens through the
   HTTP callback for: absent, `null` and `true` (login succeeds); `false` (403);
-  a non-boolean value (401, token validation fails); and a missing email (400).
+  a non-boolean value (500, the token exchange fails while the
+  `openidconnect` client parses the ID token); and a missing email (400).
   Denials create no user, external identity or session.
   `callback_does_not_recover_other_constraints_or_database_errors` proves that
   a new subject that presents an existing user's email, with or without

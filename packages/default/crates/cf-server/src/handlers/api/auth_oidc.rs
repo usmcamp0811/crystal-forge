@@ -178,7 +178,9 @@ pub struct OidcCallbackParams {
 /// `false` denies login before any user or identity is created. Microsoft
 /// Entra ID never sends the claim. Accepting its absence is safe because the
 /// email never selects or links an account; identity is provider/sub/issuer.
-/// An `email_verified` value that is not a boolean fails ID token validation.
+/// An `email_verified` value that is not a boolean fails while the
+/// `openidconnect` client parses the token response (HTTP 500,
+/// `TokenExchangeFailed`), before any user or identity is created.
 ///
 /// # Errors
 /// Returns an error when flow, token or nonce validation fails, when the email

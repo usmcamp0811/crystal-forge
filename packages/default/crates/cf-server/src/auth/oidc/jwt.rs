@@ -59,7 +59,8 @@ pub struct IdTokenClaims {
     pub email: Option<String>,
 
     /// Email verified flag. `None` when absent or `null` (Microsoft Entra ID
-    /// never sends it). A non-boolean value fails ID token deserialization.
+    /// never sends it). A non-boolean value never reaches this type: the
+    /// `openidconnect` client rejects it while parsing the token response.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email_verified: Option<bool>,
 

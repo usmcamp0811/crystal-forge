@@ -186,7 +186,7 @@ The `email_verified` claim has three states:
 | `true` | Login continues. |
 | Absent or `null` | Login continues. Microsoft Entra ID never sends this claim. |
 | `false` | Login fails with HTTP 403 before any user is created. |
-| Not a boolean (for example `"true"`) | ID token validation fails (HTTP 401). |
+| Not a boolean (for example `"true"`) | The token exchange fails while the `openidconnect` client parses the ID token (HTTP 500, "Failed to exchange authorization code for tokens"). No user is created. |
 
 Accepting an absent claim is safe because email never selects or links an
 account: `users.email` is unique, and a collision is an error (see above). The
