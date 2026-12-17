@@ -4,10 +4,10 @@ title: Accept OIDC logins when the provider omits email_verified (Microsoft Entr
 status: In Progress
 assignee: []
 created_date: '2026-12-16T23:58:54Z'
-updated_date: '2026-12-17T02:35:23Z'
+updated_date: '2026-12-17T17:38:41Z'
 field_updated_at:
   status: '2026-12-16T23:59:28.691Z'
-  content: '2026-12-17T02:35:23.988Z'
+  content: '2026-12-17T17:38:41.104Z'
 labels: []
 dependencies: []
 priority: high
@@ -87,4 +87,10 @@ Verification at this commit:
 
 CI database-tests at ab16f565 (runner nix_reckless, job log provided by user): oidc_entitlements 24 passed, 1 failed. callback_does_not_recover_other_constraints_or_database_errors (extended collision test) PASSED. callback_rejects_only_explicitly_unverified_email FAILED at the string-type case: expected 401, got 500. Cause: openidconnect 3.5 parses ID token claims (email_verified: Option<bool>) in the token response; a string fails there -> TokenExchangeFailed (500) before validate_id_token. Earlier claim of 401 in docs/rustdoc was wrong. Fixed the test expectation (500 + body, still asserts no cookie and no user/identity/session) and the docs. Production code unchanged. The other state-machine selections in that job all passed before oidc_entitlements ran.
 Open question for maintainer: 500 for a malformed provider claim is arguably the wrong status class; changing it would be a production change outside this review.
+
+Entra login investigation (ata-hq-nuc-1, 2026-12-17), commit 'TASK-558: diagnose Entra OIDC login failures':
+Root cause (from code trace; confirm with new logs on the host): deployment sets rolesClaim="roles" and bootstrapAdminGroup=<group Object ID>. extract_authoritative_groups reads only the configured claim; Entra sends group Object IDs in 'groups' and sends 'roles' only for app role assignments. With no 'roles' claim the evidence is missing -> reconcile_pending bails -> 403 'OIDC entitlement reconciliation failed'. UUID handling, mapping match (lowercase string equality) and bootstrap mapping creation are correct. The callback discarded the error, hiding the reason.
+Token exchange 'Server returned error response' is an Entra error response (RequestTokenError::ServerResponse); cause not determinable from existing logs. New logging prints error code + AADSTS description.
+Required deployment change: rolesClaim = "groups" and Entra app Token configuration -> groups claim (Security groups or Groups assigned to the application, ID token, Group ID). Not a Crystal Forge authorization change.
+Verification at this commit: rustfmt --check (store rustfmt 1.10.0) PASS. Not run: cf-server-core-drv unit tests, database-tests (new HTTP regression entra_group_object_id_bootstrap_mapping_requires_the_groups_claim), okf-knowledge. Local nix still broken (plugin-files).
 <!-- SECTION:NOTES:END -->
