@@ -4,9 +4,9 @@ title: Generated key pair modal opens behind the Register system modal
 status: In Progress
 assignee: []
 created_date: '2026-12-17T18:07:45Z'
-updated_date: '2026-12-17T18:08:23Z'
+updated_date: '2026-12-17T18:14:29Z'
 field_updated_at:
-  content: '2026-12-17T18:08:23.437Z'
+  content: '2026-12-17T18:14:29.269Z'
 labels: []
 dependencies: []
 priority: high
@@ -49,4 +49,6 @@ None.
 <!-- SECTION:NOTES:BEGIN -->
 LOCK: OpenCode (claude-opus-5-5) on vm-agent in /home/mcamp/code/crystal-forge/TASK-558-entra-email-verified
 User authorized (2026-12-17) delivering this on MR !362 (branch TASK-558-entra-email-verified).
+
+Implemented in the same commit. key_pair_modal.rs outer class -> 'modal-backdrop modal-backdrop-above-drawer'; panel role=dialog, aria-modal, aria-label 'Generated system key pair'. Integration: checks/integration-assurance/scenarios/fragments/configuration-assurance.cjs Managed iteration clicks Generate keypair, then Use Public Key inside the dialog, asserts it closes and the public key field is filled; screenshot configuration-generated-keypair-over-register. Coverage map updated. NOT RUN: no live preview (VM Nix broken; user approved unpreviewed), no web-ui build, integration-assurance not run, node unavailable for a JS syntax check.
 <!-- SECTION:NOTES:END -->
