@@ -44,9 +44,15 @@ to the same internal role extraction path.
   without managed memberships. Unresolved legacy ownership preserves login
   without freshness, subject to identity, activity and generation checks.
 - OIDC unverified email denial (`email_verified=false`) maps to HTTP 403. An
-  absent claim, as sent by Microsoft Entra ID, is accepted. The callback test
-  `callback_rejects_only_explicitly_unverified_email` in
-  `cf-server/tests/oidc_entitlements.rs` covers both cases. See the
+  absent or `null` claim, as with Microsoft Entra ID, is accepted. The callback
+  test `callback_rejects_only_explicitly_unverified_email` in
+  `cf-server/tests/oidc_entitlements.rs` sends signed ID tokens through the
+  HTTP callback for: absent, `null` and `true` (login succeeds); `false` (403);
+  a non-boolean value (401, token validation fails); and a missing email (400).
+  Denials create no user, external identity or session.
+  `callback_does_not_recover_other_constraints_or_database_errors` proves that
+  a new subject that presents an existing user's email, with or without
+  `email_verified`, is not linked and changes no account state. See the
   [email_verified rule](oidc-entitlement-ownership.md#ordered-callback-reconciliation).
 - Agent key-auth path remains stable:
   - accepts valid signed payloads;

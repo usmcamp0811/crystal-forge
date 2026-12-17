@@ -1346,6 +1346,20 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
             subject: &str,
             extra: serde_json::Value,
         ) -> Result<Flow> {
+            self.flow_omitting(pool, email, subject, extra, &[]).await
+        }
+
+        /// Starts a login whose signed ID token omits each `omitted` claim
+        /// after `extra` is merged. Values in `extra`, including JSON `null`,
+        /// are always sent, so an omitted claim and a null claim stay distinct.
+        async fn flow_omitting(
+            &self,
+            pool: &PgPool,
+            email: &str,
+            subject: &str,
+            extra: serde_json::Value,
+            omitted: &[&str],
+        ) -> Result<Flow> {
             let login = self
                 .client
                 .get(format!("{}/api/auth/oidc/login", self.base))
@@ -1368,8 +1382,9 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
             });
             let claims_map = claims.as_object_mut().unwrap();
             claims_map.extend(extra.as_object().unwrap().clone());
-            // A null in `extra` omits that claim, e.g. Entra's missing email_verified.
-            claims_map.retain(|_, value| !value.is_null());
+            for claim in omitted {
+                claims_map.remove(*claim);
+            }
             let mut header = Header::new(Algorithm::RS256);
             header.kid = Some("callback-regression".into());
             let jwt = encode(
@@ -1867,19 +1882,43 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
         let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
             .fetch_one(&pool)
             .await?;
+        // Snapshot the occupied account's profile, identity row (claims, sync
+        // state, accepted generation) and grants. A collision must change none.
+        let owner_before = account_state(&pool, original.id).await?;
         // Real email and username constraints must not become account linking.
-        for email in ["occupied@example.invalid", "occupied-local@another.invalid"] {
+        // TASK-558: a different subject presenting the occupied email without
+        // email_verified (as Microsoft Entra ID sends) must not link either.
+        let collisions: [(&str, &[&str]); 3] = [
+            ("occupied@example.invalid", &[]),
+            ("occupied@example.invalid", &["email_verified"]),
+            ("occupied-local@another.invalid", &[]),
+        ];
+        for (email, omitted) in collisions {
             let flow = harness
-                .flow(&pool, email, "must-not-link", json!({"groups": []}))
+                .flow_omitting(
+                    &pool,
+                    email,
+                    "must-not-link",
+                    json!({"groups": []}),
+                    omitted,
+                )
                 .await?;
             let response = harness.callback(&flow).await?;
-            assert_eq!(response.status().as_u16(), 500);
+            assert_eq!(response.status().as_u16(), 500, "{email} {omitted:?}");
             assert!(response.headers().get("set-cookie").is_none());
             assert_eq!(
                 response.text().await?,
                 "Database error during user lookup/creation"
             );
         }
+        assert_eq!(account_state(&pool, original.id).await?, owner_before);
+        let collision_effects: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM user_sessions),
+                    (SELECT COUNT(*) FROM external_identities WHERE subject = 'must-not-link')",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(collision_effects, (0, 0));
         // Both SQLSTATE and constraint must match. Even an error message that
         // contains the identity index name is insufficient for recovery.
         for (code, constraint) in [
@@ -1954,49 +1993,136 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
         Ok(())
     }
 
-    // TASK-558: Microsoft Entra ID never sends email_verified. Only an explicit
-    // `false` from the provider denies login; an absent claim is accepted.
+    /// Account state a failed callback must not change: the user row, its
+    /// external identity rows (claims, sync state, accepted generation),
+    /// environment memberships and role assignments.
+    async fn account_state(
+        pool: &PgPool,
+        user_id: Uuid,
+    ) -> Result<(
+        serde_json::Value,
+        serde_json::Value,
+        serde_json::Value,
+        Vec<String>,
+    )> {
+        let (user, identities, memberships): (
+            serde_json::Value,
+            serde_json::Value,
+            serde_json::Value,
+        ) = sqlx::query_as(
+            "SELECT (SELECT to_jsonb(u) FROM users u WHERE u.id = $1),
+                    (SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY e.id), '[]'::jsonb)
+                     FROM external_identities e WHERE e.user_id = $1),
+                    (SELECT COALESCE(jsonb_agg(to_jsonb(m) ORDER BY m.environment_id),
+                                     '[]'::jsonb)
+                     FROM user_environment_memberships m WHERE m.user_id = $1)",
+        )
+        .bind(user_id)
+        .fetch_one(pool)
+        .await?;
+        Ok((user, identities, memberships, roles(pool, user_id).await?))
+    }
+
+    /// Returns the (users, external identities, sessions) row counts.
+    async fn auth_row_counts(pool: &PgPool) -> Result<(i64, i64, i64)> {
+        Ok(sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM users), (SELECT COUNT(*) FROM external_identities),
+                    (SELECT COUNT(*) FROM user_sessions)",
+        )
+        .fetch_one(pool)
+        .await?)
+    }
+
+    // TASK-558: `email_verified` is tri-state. Microsoft Entra ID omits it, so
+    // absent and null must log in like true; only an explicit false denies.
+    // Every case uses a signed ID token and the real HTTP callback.
     #[sqlx::test]
     async fn callback_rejects_only_explicitly_unverified_email(pool: PgPool) -> Result<()> {
         let harness = Harness::new(&pool).await?;
-        let users_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
-            .fetch_one(&pool)
-            .await?;
+        let counts_before = auth_row_counts(&pool).await?;
 
-        let unverified = harness
-            .flow(
-                &pool,
-                "unverified@example.invalid",
-                "unverified-sub",
+        let rejected: [(&str, serde_json::Value, &[&str], u16, &str); 3] = [
+            (
+                "false-sub",
                 json!({"groups": [], "email_verified": false}),
-            )
-            .await?;
-        let response = harness.callback(&unverified).await?;
-        assert_eq!(response.status().as_u16(), 403);
-        assert!(response.headers().get("set-cookie").is_none());
-        assert_eq!(
-            response.text().await?,
-            "Email not verified by OIDC provider - cannot create/link account"
-        );
-        let users_after_denial: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
-            .fetch_one(&pool)
-            .await?;
-        assert_eq!(users_after_denial, users_before);
+                &[],
+                403,
+                "Email not verified by OIDC provider - cannot create/link account",
+            ),
+            (
+                "string-type-sub",
+                json!({"groups": [], "email_verified": "true"}),
+                &[],
+                401,
+                "ID token validation failed",
+            ),
+            (
+                "missing-email-sub",
+                json!({"groups": []}),
+                &["email"],
+                400,
+                "User email not found in OIDC claims",
+            ),
+        ];
+        for (subject, extra, omitted, status, body) in rejected {
+            let flow = harness
+                .flow_omitting(
+                    &pool,
+                    &format!("{subject}@example.invalid"),
+                    subject,
+                    extra,
+                    omitted,
+                )
+                .await?;
+            let response = harness.callback(&flow).await?;
+            assert_eq!(response.status().as_u16(), status, "{subject}");
+            assert!(response.headers().get("set-cookie").is_none(), "{subject}");
+            assert_eq!(response.text().await?, body, "{subject}");
+            // No user, external identity or session may be created on denial.
+            assert_eq!(auth_row_counts(&pool).await?, counts_before, "{subject}");
+        }
 
-        let absent = harness
-            .flow(
-                &pool,
-                "entra-user@example.invalid",
-                "entra-sub",
+        let accepted: [(&str, serde_json::Value, &[&str]); 3] = [
+            ("absent-sub", json!({"groups": []}), &["email_verified"]),
+            (
+                "null-sub",
                 json!({"groups": [], "email_verified": null}),
+                &[],
+            ),
+            (
+                "true-sub",
+                json!({"groups": [], "email_verified": true}),
+                &[],
+            ),
+        ];
+        for (subject, extra, omitted) in accepted {
+            let email = format!("{subject}@example.invalid");
+            let flow = harness
+                .flow_omitting(&pool, &email, subject, extra, omitted)
+                .await?;
+            let owner = session_owner(&pool, &harness.callback(&flow).await?).await?;
+            let (stored_email, bound_owner): (String, Uuid) = sqlx::query_as(
+                "SELECT u.email, e.user_id FROM external_identities e
+                 JOIN users u ON u.id = e.user_id
+                 WHERE e.provider_key = 'oidc' AND e.subject = $1
+                   AND e.tenant_discriminator = $2",
             )
-            .await?;
-        let owner = session_owner(&pool, &harness.callback(&absent).await?).await?;
-        let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
-            .bind(owner)
+            .bind(subject)
+            .bind(&harness.provider.issuer)
             .fetch_one(&pool)
             .await?;
-        assert_eq!(email, "entra-user@example.invalid");
+            assert_eq!(stored_email, email, "{subject}");
+            assert_eq!(bound_owner, owner, "{subject}");
+        }
+        let (users, identities, sessions) = auth_row_counts(&pool).await?;
+        assert_eq!(
+            (users, identities, sessions),
+            (
+                counts_before.0 + 3,
+                counts_before.1 + 3,
+                counts_before.2 + 3
+            )
+        );
         Ok(())
     }
 }

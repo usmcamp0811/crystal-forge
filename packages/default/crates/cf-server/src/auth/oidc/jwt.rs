@@ -58,7 +58,8 @@ pub struct IdTokenClaims {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
 
-    /// Email verified flag
+    /// Email verified flag. `None` when absent or `null` (Microsoft Entra ID
+    /// never sends it). A non-boolean value fails ID token deserialization.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub email_verified: Option<bool>,
 

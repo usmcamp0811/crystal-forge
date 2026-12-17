@@ -173,9 +173,17 @@ pub struct OidcCallbackParams {
 /// replacement generation.
 /// Other database failures, including username/email conflicts, remain errors.
 ///
+/// **Email**: The ID token must contain an email claim. The `email_verified`
+/// claim is tri-state: `true` and absent or `null` continue; only an explicit
+/// `false` denies login before any user or identity is created. Microsoft
+/// Entra ID never sends the claim. Accepting its absence is safe because the
+/// email never selects or links an account; identity is provider/sub/issuer.
+/// An `email_verified` value that is not a boolean fails ID token validation.
+///
 /// # Errors
-/// Returns an error when flow, token, nonce, verified email, identity binding,
-/// active-user reconciliation or session creation validation fails.
+/// Returns an error when flow, token or nonce validation fails, when the email
+/// claim is missing, when the provider sends `email_verified=false`, or when
+/// identity binding, active-user reconciliation or session creation fails.
 pub async fn oidc_callback(
     Extension(oidc_state): Extension<Arc<OidcClientState>>,
     State(pool): State<PgPool>,

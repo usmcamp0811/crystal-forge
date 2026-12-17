@@ -60,7 +60,8 @@ impl ClaimExtractor {
     /// # Arguments
     ///
     /// * `typed_email` - Email from standard typed claim (if present)
-    /// * `typed_email_verified` - Email verified flag from typed claim
+    /// * `typed_email_verified` - Email verified flag from typed claim; `None`
+    ///   is kept as `None` (never converted to `false`)
     /// * `typed_name` - Full name from typed claim
     /// * `typed_given_name` - Given name from typed claim
     /// * `typed_family_name` - Family name from typed claim
