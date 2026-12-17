@@ -4,10 +4,10 @@ title: Accept OIDC logins when the provider omits email_verified (Microsoft Entr
 status: In Progress
 assignee: []
 created_date: '2026-12-16T23:58:54Z'
-updated_date: '2026-12-16T23:59:28Z'
+updated_date: '2026-12-17T00:01:47Z'
 field_updated_at:
   status: '2026-12-16T23:59:28.691Z'
-  content: '2026-12-16T23:59:28.691Z'
+  content: '2026-12-17T00:01:47.871Z'
 labels: []
 dependencies: []
 priority: high
@@ -66,4 +66,7 @@ None.
 <!-- SECTION:NOTES:BEGIN -->
 LOCK: OpenCode (claude-opus-5-5) on vm-agent in /home/mcamp/code/crystal-forge/TASK-558-entra-email-verified
 Decision (user, 2026-12-16): reject only explicit email_verified=false; accept absent/null. No config option.
+
+Implementation commit 816e7956. Draft MR: https://gitlab.com/crystal-forge/crystal-forge/-/merge_requests/362 (exact-head CI pending).
+Verification blocker: every nix command in vm-agent fails: /etc/nix/nix.conf plugin-files=/nix/store/v5ci9yi2z02ilj0206db9bv3f5k9cmba-nix-grpc-store-dispatcher/lib/nix/plugins does not exist. cargo fmt --check and the cf-server-core-drv farm build were NOT run locally. Relying on MR CI (component-tests, database-tests).
 <!-- SECTION:NOTES:END -->
