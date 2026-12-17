@@ -55,8 +55,8 @@ The form shows progressive field callouts guiding you through **Name → Reposit
 
 Crystal Forge supports:
 
-- **SSH**: `git+ssh://git@gitlab.com/yourorg/nixos-configs`
-- **HTTPS**: `https://github.com/yourorg/nixos-configs`
+- **SSH**: `git+ssh://git@gitlab.com/yourorg/nixos-configs` or `git@github.com:yourorg/nixos-configs.git` (use with an SSH key credential)
+- **HTTPS**: `https://github.com/yourorg/nixos-configs` (use with a PAT or username/password credential, or no credential for a public repository)
 - **Local paths** (for testing): `git+file:///path/to/repo`
 
 **Important**: The Crystal Forge server must have SSH key access (if using SSH) or network access (if using HTTPS) to clone the repository.
@@ -70,6 +70,25 @@ Crystal Forge supports:
 For private repositories, setting the branch explicitly (for example `main`) is recommended so onboarding is deterministic.
 
 ### Private Repository Authentication
+
+The credential type and the repository URL must use the same transport. Git
+ignores an SSH key for an HTTPS URL, and a token or password for an SSH URL.
+
+| Credential type | Required URL form | Example |
+| --- | --- | --- |
+| SSH private key (`ssh_key`) | SSH | `git@github.com:<owner>/<repo>.git` or `git+ssh://git@github.com/<owner>/<repo>` |
+| PAT (`pat`), username/password | HTTPS | `https://github.com/<owner>/<repo>` |
+
+Crystal Forge rejects a mismatched pair when you save the flake, save its
+credentials or test the connection. The error includes a suggested URL in the
+correct form. Crystal Forge does not change the URL for you: edit the
+**Repository** field, or choose the other credential type. A `github:` or
+`gitlab:` shorthand URL counts as HTTPS.
+
+If a flake was saved with a mismatched pair before this check existed, every
+commit evaluation fails with `authorized Git commit fetch cannot use the flake
+credential: SSH key credentials work only with an SSH repository URL ...`
+instead of git's `could not read Username`. Fix it the same way.
 
 Crystal Forge supports three repository authentication modes:
 
@@ -85,8 +104,15 @@ Crystal Forge supports three repository authentication modes:
     - Secret: PAT with read access to the target project
 
 - **SSH private key**
-  - Use for `git+ssh://` style repository URLs.
+  - Use only with an SSH repository URL (`git@<host>:<owner>/<repo>.git` or `git+ssh://`).
   - Provide the private key in the Credentials section and optional SSH username (`git` in most hosted providers).
+  - The key must not have a passphrase. Crystal Forge runs `ssh` in batch mode.
+  - GitHub deploy key: generate a key pair with `ssh-keygen -t ed25519 -N "" -f cf-deploy-key`.
+    Add `cf-deploy-key.pub` in the repository under **Settings → Deploy keys** (read-only is
+    enough). Paste the contents of `cf-deploy-key` into Crystal Forge.
+  - A deploy key opens only the one repository it is added to. If the flake has other private
+    inputs, Crystal Forge cannot fetch them with this key. Use a PAT or a machine user with access
+    to every private repository instead.
 
 - **Username/password**
   - Use only when PAT/SSH is unavailable.

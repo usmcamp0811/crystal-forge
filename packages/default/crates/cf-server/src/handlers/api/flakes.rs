@@ -25,7 +25,7 @@ use crate::flake::commits::{
     infer_default_branch_with_creds, is_history_rewrite_error,
 };
 use crate::flake::commits::{HistoryRewriteOutcome, sync_flake_recorded};
-use crate::flake::credentials::FlakeCredentialEnv;
+use crate::flake::credentials::{FlakeCredentialEnv, credential_url_mismatch};
 use crate::handlers::agent_request::CFState;
 use crate::handlers::api::rbac::{
     authenticated_user_roles, has_admin_role, has_viewer_or_above_role, require_operator_or_admin,
@@ -1135,9 +1135,36 @@ pub async fn create_flake(
     }
 }
 
+/// Rejects a credential type that `git` cannot use with a repository URL.
+///
+/// Returns a 400 `validation_error` with the reason and, when one can be
+/// derived, `details.suggested_repo_url`. The operator must apply the
+/// suggestion; the server never rewrites a repository URL.
+fn credential_url_mismatch_response(
+    auth_type: &str,
+    repo_url: &str,
+) -> Option<axum::response::Response> {
+    let mismatch = credential_url_mismatch(auth_type, repo_url)?;
+    Some(
+        (
+            StatusCode::BAD_REQUEST,
+            Json(ApiError {
+                error: "validation_error".to_string(),
+                message: mismatch.message(),
+                details: Some(serde_json::json!({
+                    "suggested_repo_url": mismatch.suggested_repo_url,
+                })),
+            }),
+        )
+            .into_response(),
+    )
+}
+
 /// Update an existing flake in the registry.
 ///
 /// **Authorization**: Requires Operator or Admin role (write operation).
+/// A repository URL that the flake's stored credential cannot authenticate to
+/// is rejected (see [`credential_url_mismatch`]).
 pub async fn update_flake_handler(
     RequireOperator(_user): RequireOperator,
     State(pool): State<PgPool>,
@@ -1158,6 +1185,33 @@ pub async fn update_flake_handler(
 
     let name = payload.name.trim();
     let repo_url = payload.repo_url.trim();
+
+    // A requested credential type was checked by validate_update_payload.
+    // Otherwise the new URL must suit the credential already stored.
+    if payload.credential_auth_type.is_none() {
+        match get_flake_credential(&pool, flake_id).await {
+            Ok(Some(credential)) => {
+                if let Some(response) =
+                    credential_url_mismatch_response(&credential.auth_type, repo_url)
+                {
+                    return response;
+                }
+            }
+            Ok(None) => {}
+            Err(err) => {
+                error!("Failed to load flake credentials for {flake_id}: {err:#}");
+                return (
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    Json(ApiError {
+                        error: "internal_error".to_string(),
+                        message: "Failed to load flake credentials".to_string(),
+                        details: None,
+                    }),
+                )
+                    .into_response();
+            }
+        }
+    }
 
     let branch = match resolve_requested_branch(repo_url, payload.branch.as_deref()).await {
         Ok(branch) => branch,
@@ -1285,16 +1339,22 @@ pub async fn put_flake_credentials(
     Path(flake_id): Path<i32>,
     Json(payload): Json<CreateFlakeCredentialRequest>,
 ) -> impl IntoResponse {
-    if get_flake_by_id(&pool, flake_id).await.is_err() {
-        return (
-            StatusCode::NOT_FOUND,
-            Json(ApiError {
-                error: "not_found".to_string(),
-                message: "Flake not found".to_string(),
-                details: None,
-            }),
-        )
-            .into_response();
+    let flake = match get_flake_by_id(&pool, flake_id).await {
+        Ok(flake) => flake,
+        Err(_) => {
+            return (
+                StatusCode::NOT_FOUND,
+                Json(ApiError {
+                    error: "not_found".to_string(),
+                    message: "Flake not found".to_string(),
+                    details: None,
+                }),
+            )
+                .into_response();
+        }
+    };
+    if let Some(response) = credential_url_mismatch_response(&payload.auth_type, &flake.repo_url) {
+        return response;
     }
 
     let create = crate::models::flake_credentials::CreateFlakeCredential {
@@ -1348,6 +1408,22 @@ pub async fn patch_flake_credentials(
     Path(flake_id): Path<i32>,
     Json(payload): Json<UpdateFlakeCredentialRequest>,
 ) -> impl IntoResponse {
+    // The effective type is the requested one, else the stored one.
+    let flake = get_flake_by_id(&pool, flake_id).await.ok();
+    let auth_type = match &payload.auth_type {
+        Some(auth_type) => Some(auth_type.clone()),
+        None => get_flake_credential(&pool, flake_id)
+            .await
+            .ok()
+            .flatten()
+            .map(|credential| credential.auth_type),
+    };
+    if let (Some(flake), Some(auth_type)) = (&flake, &auth_type)
+        && let Some(response) = credential_url_mismatch_response(auth_type, &flake.repo_url)
+    {
+        return response;
+    }
+
     let update = crate::models::flake_credentials::UpdateFlakeCredential {
         auth_type: payload.auth_type,
         username: payload.username,
@@ -1467,6 +1543,10 @@ pub async fn test_flake_credentials(
         .filter(|value| !value.is_empty())
         .unwrap_or(&flake.branch)
         .to_string();
+
+    if let Some(response) = credential_url_mismatch_response(&payload.auth_type, &repo_url) {
+        return response;
+    }
 
     let mut secret = payload.secret.clone();
     if payload.use_stored_secret_if_empty
@@ -2478,6 +2558,11 @@ fn validate_create_payload(payload: &CreateFlakeRequest) -> Result<(), String> {
             return Err("Build scope must be all_configs or cf_systems_only".to_string());
         }
     }
+    if let Some(auth_type) = payload.credential_auth_type.as_deref()
+        && let Some(mismatch) = credential_url_mismatch(auth_type, repo_url)
+    {
+        return Err(mismatch.message());
+    }
 
     Ok(())
 }
@@ -2488,6 +2573,7 @@ fn validate_update_payload(payload: &UpdateFlakeRequest) -> Result<(), String> {
         repo_url: payload.repo_url.clone(),
         branch: payload.branch.clone(),
         build_scope: payload.build_scope.clone(),
+        credential_auth_type: payload.credential_auth_type.clone(),
     };
     validate_create_payload(&create_payload)
 }
@@ -2581,12 +2667,49 @@ mod tests {
     }
 
     #[test]
+    fn payloads_reject_a_credential_type_that_cannot_use_the_repo_url() {
+        // TASK-559: an SSH deploy key with an HTTPS URL never authenticates.
+        let payload = CreateFlakeRequest {
+            name: "ata".to_string(),
+            repo_url: "https://github.com/ata/nix-config.git".to_string(),
+            branch: None,
+            build_scope: None,
+            credential_auth_type: Some("ssh_key".to_string()),
+        };
+        let err = validate_create_payload(&payload).unwrap_err();
+        assert!(err.contains("SSH key credentials work only with an SSH repository URL"));
+        assert!(err.ends_with("Suggested repository URL: git@github.com:ata/nix-config.git"));
+
+        // The update path checks the same pair, so a client can switch the
+        // URL and the credential type in one edit.
+        let update = UpdateFlakeRequest {
+            name: "ata".to_string(),
+            repo_url: "git@github.com:ata/nix-config.git".to_string(),
+            branch: None,
+            build_scope: None,
+            credential_auth_type: Some("pat".to_string()),
+        };
+        assert!(validate_update_payload(&update).is_err());
+        let update = UpdateFlakeRequest {
+            credential_auth_type: Some("ssh_key".to_string()),
+            ..update
+        };
+        assert!(validate_update_payload(&update).is_ok());
+        let update = UpdateFlakeRequest {
+            credential_auth_type: Some("none".to_string()),
+            ..update
+        };
+        assert!(validate_update_payload(&update).is_ok());
+    }
+
+    #[test]
     fn create_payload_requires_name() {
         let payload = CreateFlakeRequest {
             name: "   ".to_string(),
             repo_url: "https://github.com/org/repo".to_string(),
             branch: None,
             build_scope: None,
+            credential_auth_type: None,
         };
         let err = validate_create_payload(&payload).unwrap_err();
         assert!(err.contains("name"));
@@ -2599,6 +2722,7 @@ mod tests {
             repo_url: "   ".to_string(),
             branch: None,
             build_scope: None,
+            credential_auth_type: None,
         };
         let err = validate_create_payload(&payload).unwrap_err();
         assert!(err.contains("URL"));
@@ -2611,6 +2735,7 @@ mod tests {
             repo_url: "repo-no-scheme".to_string(),
             branch: None,
             build_scope: None,
+            credential_auth_type: None,
         };
         let err = validate_create_payload(&payload).unwrap_err();
         assert!(err.contains("git remote"));
@@ -2623,6 +2748,7 @@ mod tests {
             repo_url: "git@github.com:org/repo.git".to_string(),
             branch: None,
             build_scope: None,
+            credential_auth_type: None,
         };
         assert!(validate_create_payload(&payload).is_ok());
     }

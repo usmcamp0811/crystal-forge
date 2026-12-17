@@ -3849,6 +3849,11 @@ pub struct CreateFlakeRequest {
     pub repo_url: String,
     pub branch: Option<String>,
     pub build_scope: Option<String>,
+    /// Credential type the client will save next (`none`, `pat`,
+    /// `username_password` or `ssh_key`). When present, `repo_url` must suit
+    /// it, so a client can change the URL and credential type together.
+    #[serde(default)]
+    pub credential_auth_type: Option<String>,
 }
 
 /// Request payload for updating a flake registry entry.
@@ -3858,6 +3863,10 @@ pub struct UpdateFlakeRequest {
     pub repo_url: String,
     pub branch: Option<String>,
     pub build_scope: Option<String>,
+    /// Credential type the client will save next. When absent, the update is
+    /// checked against the flake's stored credential instead.
+    #[serde(default)]
+    pub credential_auth_type: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

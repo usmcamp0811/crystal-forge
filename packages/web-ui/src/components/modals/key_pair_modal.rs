@@ -72,12 +72,17 @@ pub fn KeyPairModal(
     on_use_public_key: EventHandler<()>,
 ) -> Element {
     rsx! {
+        // This dialog opens from the Register system dialog (`.modal-backdrop`),
+        // so it uses the nested-modal layer to stay on top and receive input.
         div {
-            class: "fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 cf-modal-overlay",
+            class: "modal-backdrop modal-backdrop-above-drawer",
             onclick: move |_| on_close.call(()),
 
             div {
                 class: "relative bg-gray-900 rounded-xl border border-gray-700 shadow-2xl p-6 space-y-4 cf-modal-panel-44",
+                role: "dialog",
+                aria_modal: "true",
+                aria_label: "Generated system key pair",
                 onclick: |evt| evt.stop_propagation(),
 
                 h3 { class: "text-lg font-semibold text-white", "Generated System Key Pair" }

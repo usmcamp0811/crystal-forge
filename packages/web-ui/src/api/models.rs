@@ -3024,6 +3024,10 @@ pub struct CreateFlakeRequest {
     pub repo_url: String,
     pub branch: Option<String>,
     pub build_scope: Option<String>,
+    /// Credential type saved after this request; the server checks it
+    /// against `repo_url` (TASK-559).
+    #[serde(default)]
+    pub credential_auth_type: Option<String>,
 }
 
 /// Request payload for updating a flake.
@@ -3033,6 +3037,10 @@ pub struct UpdateFlakeRequest {
     pub repo_url: String,
     pub branch: Option<String>,
     pub build_scope: Option<String>,
+    /// Credential type saved after this request; the server checks it
+    /// against `repo_url` (TASK-559).
+    #[serde(default)]
+    pub credential_auth_type: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
