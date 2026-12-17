@@ -55,6 +55,12 @@ to the same internal role extraction path.
   a new subject that presents an existing user's email, with or without
   `email_verified`, is not linked and changes no account state. See the
   [email_verified rule](oidc-entitlement-ownership.md#ordered-callback-reconciliation).
+- `entra_group_object_id_bootstrap_mapping_requires_the_groups_claim` in
+  `cf-server/tests/oidc_entitlements.rs` sends Entra-shaped ID tokens (group
+  Object IDs in `groups`, no `roles`, no `email_verified`) through the HTTP
+  callback. With `rolesClaim = "roles"` login is denied with no role or session.
+  With `rolesClaim = "groups"` a bootstrap Admin mapping keyed by the group
+  Object ID grants Admin and fresh entitlements.
 - Agent key-auth path remains stable:
   - accepts valid signed payloads;
   - rejects tampered payloads with `401 Unauthorized`.

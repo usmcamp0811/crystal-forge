@@ -171,7 +171,11 @@ Configure the OIDC client with the NixOS options under `services.crystal-forge.s
   eligibility, not existing browser session TTL. The helper is not yet wired to
   PAT admission; see [freshness policy](oidc-entitlement-ownership.md#freshness-policy-and-future-pat-boundary).
 
-Microsoft Entra ID commonly sends app roles in the `roles` claim, so set `rolesClaim = "roles"` for Entra. Keycloak can send nested realm roles in `realm_access.roles`.
+`rolesClaim` must name a claim that the provider puts in **every** ID token
+for users who may sign in. A missing claim is not "no groups": it denies login
+with "OIDC entitlement reconciliation failed". Microsoft Entra ID has two
+claims; see the [Entra example](#microsoft-entra-id). Keycloak can send nested
+realm roles in `realm_access.roles`.
 
 ## Role synchronization
 
@@ -200,12 +204,42 @@ curl -X POST "$CF_URL/api/v1/admin/oidc-mappings" \
 
 ### Microsoft Entra ID
 
+Entra ID puts group membership and app roles in different claims. Choose one
+option. The `rolesClaim` value and the mapping names must come from the same
+option.
+
+| Option | Claim | Mapping names | Entra prerequisite |
+| --- | --- | --- | --- |
+| Security groups | `groups` | Group **Object IDs** (UUIDs) | App registration → Token configuration → Add groups claim → Security groups (or "Groups assigned to the application"), ID token, format "Group ID". |
+| App roles | `roles` | App role **values** | Define app roles and assign every user or group that may sign in. Entra omits `roles` for users with no assignment. |
+
+Security groups, keyed by the group's Object ID:
+
+```nix
+services.crystal-forge.server.oidc = {
+  rolesClaim = "groups";
+  bootstrapAdminGroup = "<ADMIN_GROUP_OBJECT_ID>";  # for example f3e3a92d-3e91-4a9f-ace6-d42d24c31fa2
+};
+```
+
+App roles, keyed by the role value:
+
 ```nix
 services.crystal-forge.server.oidc = {
   rolesClaim = "roles";
   bootstrapAdminGroup = "CrystalForge.Admins";  # stored as crystalforge.admins
 };
 ```
+
+Do not combine `rolesClaim = "roles"` with a group Object ID. The ID token then
+has no `roles` claim, or role values that never match the mapping, and login
+fails with "OIDC entitlement reconciliation failed".
+
+If a user is in more groups than Entra puts in a token (200 for ID tokens),
+Entra omits `groups` and lists it in `_claim_names` instead. Crystal Forge does
+not follow that reference, so login is denied. The server log reports
+`distributed_claim=true` for this case. Use "Groups assigned to the
+application" to keep the list small.
 
 Entra ID does not send the `email_verified` claim. Crystal Forge accepts a
 missing claim, so no Entra claim customization is needed for it. The ID token
@@ -245,6 +279,26 @@ A group named `authentik Admins` contains a space and cannot be a mapping name. 
 - Every mapped environment must exist and be active; otherwise login fails and
   freshness does not advance. Check local overlap and unresolved ownership if
   effective memberships survive a successful empty managed replacement.
+
+**Login fails with "OIDC entitlement reconciliation failed"**
+- Read the server log on the Crystal Forge host:
+  `journalctl -u crystal-forge-server.service --since "10 minutes ago" -o cat | grep -E 'OIDC (group evidence|entitlement)'`.
+- `OIDC group evidence is missing or invalid ... roles_claim=<name>`: the ID
+  token has no usable `<name>` claim. Fix `rolesClaim` or the provider's token
+  configuration. For Entra, see the [Entra example](#microsoft-entra-id).
+- `error=...` on the reconciliation line gives the exact reason, for example
+  an unknown or inactive mapped environment.
+- If login succeeds but the role is Viewer, check the `OIDC entitlements
+  reconciled` line. `groups_received` greater than 0 with `mappings_matched=0`
+  means no mapping name equals a group value. Entra sends group Object IDs, not
+  display names.
+
+**Token exchange fails ("Failed to exchange authorization code for tokens")**
+- The log line `Token exchange failed: provider returned error=<code>
+  description=<text>` contains the provider's reason. For Entra the description
+  starts with an `AADSTS` code. Common codes: `AADSTS54005` (the code was
+  already used, for example a repeated callback request), `AADSTS70008` (the
+  code expired), `AADSTS7000215` (wrong client secret).
 
 **Login fails after upgrade**
 - Check group claim shape, active mapped environments, owner/identity binding,

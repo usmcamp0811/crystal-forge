@@ -1297,6 +1297,12 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
 
     impl Harness {
         async fn new(pool: &PgPool) -> Result<Self> {
+            Self::with_roles_claim(pool, "groups").await
+        }
+
+        /// Builds the harness with `claims.roles_claim` set as a deployment
+        /// would set `rolesClaim`.
+        async fn with_roles_claim(pool: &PgPool, roles_claim: &str) -> Result<Self> {
             let listener = TcpListener::bind("127.0.0.1:0").await?;
             let provider = Provider {
                 issuer: format!("http://{}", listener.local_addr()?),
@@ -1316,7 +1322,8 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
                 "issuer_url": provider.issuer,
                 "client_id": "callback-client",
                 "client_secret": "public-test-client-secret",
-                "redirect_uri": format!("{base}/api/auth/oidc/callback")
+                "redirect_uri": format!("{base}/api/auth/oidc/callback"),
+                "claims": {"roles_claim": roles_claim}
             }))?;
             let oidc = Arc::new(OidcClientState::new(config).await?);
             let app = Router::new()
@@ -2126,6 +2133,93 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
                 counts_before.2 + 3
             )
         );
+        Ok(())
+    }
+
+    /// Returns the bound user and entitlement sync state of an OIDC subject.
+    async fn identity_state(pool: &PgPool, subject: &str) -> Result<(Uuid, String)> {
+        Ok(sqlx::query_as(
+            "SELECT user_id, entitlement_sync_state FROM external_identities
+             WHERE provider_key = 'oidc' AND subject = $1",
+        )
+        .bind(subject)
+        .fetch_one(pool)
+        .await?)
+    }
+
+    // TASK-558 (deployment ata-hq-nuc-1): Microsoft Entra ID sends security
+    // group object IDs in `groups`, and sends `roles` only for app role
+    // assignments. With `rolesClaim = "roles"` and no app roles the token has no
+    // group evidence, so reconciliation must deny without granting anything.
+    // With `rolesClaim = "groups"` a bootstrap Admin mapping keyed by the group
+    // object ID grants Admin. Tokens omit email_verified, as Entra does.
+    #[sqlx::test]
+    async fn entra_group_object_id_bootstrap_mapping_requires_the_groups_claim(
+        pool: PgPool,
+    ) -> Result<()> {
+        use crystal_forge::queries::auth_identity::create_oidc_group_mapping;
+
+        // The normalized form ensure_bootstrap_oidc_admin_mapping stores.
+        create_oidc_group_mapping(
+            &pool,
+            "f3e3a92d-3e91-4a9f-ace6-d42d24c31fa2",
+            AuthRole::Admin,
+            &[],
+        )
+        .await?;
+        let entra_groups = json!({"groups": [
+            "F3E3A92D-3E91-4A9F-ACE6-D42D24C31FA2",
+            "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+        ]});
+
+        // Reproduction: the deployed rolesClaim names a claim Entra did not send.
+        let roles_harness = Harness::with_roles_claim(&pool, "roles").await?;
+        let flow = roles_harness
+            .flow_omitting(
+                &pool,
+                "entra-roles@example.invalid",
+                "entra-roles-sub",
+                entra_groups.clone(),
+                &["email_verified"],
+            )
+            .await?;
+        let response = roles_harness.callback(&flow).await?;
+        assert_eq!(response.status().as_u16(), 403);
+        assert!(response.headers().get("set-cookie").is_none());
+        assert_eq!(
+            response.text().await?,
+            "OIDC entitlement reconciliation failed"
+        );
+        let (denied_user, state) = identity_state(&pool, "entra-roles-sub").await?;
+        assert_eq!(state, "invalid");
+        assert!(roles(&pool, denied_user).await?.is_empty());
+        let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_sessions")
+            .fetch_one(&pool)
+            .await?;
+        assert_eq!(sessions, 0);
+
+        // Corrected configuration: the group object ID grants Admin.
+        let groups_harness = Harness::with_roles_claim(&pool, "groups").await?;
+        let flow = groups_harness
+            .flow_omitting(
+                &pool,
+                "entra-groups@example.invalid",
+                "entra-groups-sub",
+                entra_groups,
+                &["email_verified"],
+            )
+            .await?;
+        let owner = session_owner(&pool, &groups_harness.callback(&flow).await?).await?;
+        let (bound_user, state) = identity_state(&pool, "entra-groups-sub").await?;
+        assert_eq!(bound_user, owner);
+        assert_eq!(state, "valid");
+        assert_eq!(roles(&pool, owner).await?, ["admin"]);
+        let identity: Uuid = sqlx::query_scalar(
+            "SELECT id FROM external_identities WHERE subject = 'entra-groups-sub'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        require_fresh_entitlements(&pool, owner, identity, 3600).await?;
         Ok(())
     }
 }

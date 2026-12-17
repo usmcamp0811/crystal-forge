@@ -213,7 +213,8 @@ async fn reconcile_pending(
     }
     let groups = match groups {
         Ok(groups) => groups,
-        Err(_) => bail!("missing or invalid OIDC group evidence"),
+        // The reason is a fixed extractor message, never a claim value.
+        Err(reason) => bail!("missing or invalid OIDC group evidence: {reason}"),
     };
 
     let groups: Vec<String> = groups
@@ -232,6 +233,11 @@ async fn reconcile_pending(
         .filter(|(name, _, _)| groups.contains(&name.trim().to_ascii_lowercase()))
         .map(|(_, role, environments)| OidcMappingMatchRow { role, environments })
         .collect();
+    // DIAGNOSTICS: Counts only. Zero matches with groups present usually means
+    // a mapping name differs from the provider's group values (for example a
+    // display name configured where the provider sends group object IDs).
+    let groups_received = groups.len();
+    let mappings_matched = mappings.len();
     let role = if mappings.iter().any(|m| m.role == Some(AuthRole::Admin)) {
         AuthRole::Admin
     } else if mappings.iter().any(|m| m.role == Some(AuthRole::Operator)) {
@@ -315,6 +321,13 @@ async fn reconcile_pending(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    tracing::info!(
+        %user_id,
+        groups_received,
+        mappings_matched,
+        role = ?role,
+        "OIDC entitlements reconciled"
+    );
     Ok(ReconciliationOutcome::Reconciled)
 }
 

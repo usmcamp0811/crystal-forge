@@ -240,6 +240,35 @@ mod tests {
     }
 
     #[test]
+    fn authoritative_groups_accept_entra_group_object_ids_from_the_configured_claim() {
+        // Microsoft Entra ID sends security group object IDs in `groups`.
+        let claims = HashMap::from([(
+            "groups".to_string(),
+            json!([
+                "F3E3A92D-3E91-4A9F-ACE6-D42D24C31FA2",
+                "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+            ]),
+        )]);
+        let extractor = ClaimExtractor::new(default_config());
+        assert_eq!(
+            extractor.extract_authoritative_groups(&claims),
+            Ok(vec![
+                "f3e3a92d-3e91-4a9f-ace6-d42d24c31fa2".to_string(),
+                "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0".to_string(),
+            ])
+        );
+
+        // With `roles` configured, a token that carries only `groups` has no
+        // group evidence. This must deny, not silently grant Viewer.
+        let mut config = default_config();
+        config.roles_claim = "roles".to_string();
+        assert_eq!(
+            ClaimExtractor::new(config).extract_authoritative_groups(&claims),
+            Err("missing OIDC group evidence".to_string())
+        );
+    }
+
+    #[test]
     fn authoritative_groups_distinguish_empty_from_invalid_evidence() {
         let extractor = ClaimExtractor::new(default_config());
         assert!(

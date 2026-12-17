@@ -11,8 +11,8 @@ use axum::{
 };
 use openidconnect::{
     AuthorizationCode, ClientId, ClientSecret, CsrfToken, Nonce, PkceCodeChallenge, RedirectUrl,
-    Scope, TokenResponse,
-    core::{CoreAuthenticationFlow, CoreClient},
+    RequestTokenError, Scope, StandardErrorResponse, TokenResponse,
+    core::{CoreAuthenticationFlow, CoreClient, CoreErrorResponseType},
     reqwest::async_http_client,
 };
 use serde::Deserialize;
@@ -259,7 +259,10 @@ pub async fn oidc_callback(
         .request_async(async_http_client)
         .await
         .map_err(|e| {
-            tracing::error!("Token exchange failed: {}", e);
+            tracing::error!(
+                "Token exchange failed: {}",
+                describe_token_exchange_error(&e)
+            );
             OidcError::TokenExchangeFailed
         })?;
 
@@ -477,6 +480,25 @@ pub async fn oidc_callback(
     let groups = oidc_state
         .claim_extractor
         .extract_authoritative_groups(&claims.custom_claims);
+    if let Err(reason) = &groups {
+        // DIAGNOSTICS: Name the configured claim, never its values. A missing
+        // claim listed in `_claim_names` is a distributed claim (OIDC Core
+        // 5.6.2), which the provider sends instead of large group lists.
+        let roles_claim = oidc_state.config.claims.roles_claim.as_str();
+        let distributed = claims
+            .custom_claims
+            .get("_claim_names")
+            .and_then(|names| names.get(roles_claim))
+            .is_some();
+        tracing::warn!(
+            user_id = %user.id,
+            roles_claim,
+            reason = %reason,
+            distributed_claim = distributed,
+            "OIDC group evidence is missing or invalid; managed login will be denied. \
+             Check that the provider sends the configured roles claim in the ID token"
+        );
+    }
     let claims_json = serde_json::to_value(&claims.custom_claims)
         .map_err(|_| OidcError::ClaimExtractionFailed)?;
     // SECURITY: Pass invalid evidence through so the reconciler durably denies
@@ -491,8 +513,14 @@ pub async fn oidc_callback(
         &claims_json,
     )
     .await
-    .map_err(|_| {
-        tracing::warn!(user_id = %user.id, "OIDC entitlement reconciliation failed");
+    .map_err(|error| {
+        // Reconciler errors carry fixed reasons and database errors, not claim
+        // values or credentials. `{:#}` keeps the whole context chain.
+        tracing::warn!(
+            user_id = %user.id,
+            error = %format!("{error:#}"),
+            "OIDC entitlement reconciliation failed"
+        );
         OidcError::EntitlementReconciliationFailed
     })? {
         ReconciliationOutcome::Reconciled => {}
@@ -533,6 +561,36 @@ pub async fn oidc_callback(
         .append(header::SET_COOKIE, session_cookies.csrf_cookie);
 
     Ok(response)
+}
+
+/// Describes a failed authorization-code exchange for the server log.
+///
+/// The library's own message for a provider error is only "Server returned
+/// error response". This adds the OAuth `error` code and `error_description`
+/// (for Microsoft Entra ID, an `AADSTS` code with trace and correlation IDs),
+/// which identify causes such as a reused or expired code or a bad client
+/// secret.
+///
+/// SECURITY: Never include a response body. A body that fails to parse can
+/// hold access or ID tokens, so a parse failure reports only the JSON path.
+fn describe_token_exchange_error<RE: std::error::Error + 'static>(
+    error: &RequestTokenError<RE, StandardErrorResponse<CoreErrorResponseType>>,
+) -> String {
+    match error {
+        RequestTokenError::ServerResponse(response) => format!(
+            "provider returned error={} description={}",
+            response.error(),
+            response
+                .error_description()
+                .map_or("(none)", String::as_str)
+        ),
+        RequestTokenError::Request(source) => format!("token request failed: {source}"),
+        RequestTokenError::Parse(source, _body) => format!(
+            "token response could not be parsed at path `{}`",
+            source.path()
+        ),
+        RequestTokenError::Other(message) => format!("token exchange failed: {message}"),
+    }
 }
 
 // The typed conflict comes only from the exact key recheck under the creation
@@ -723,6 +781,29 @@ impl IntoResponse for OidcError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_exchange_error_names_the_provider_error_code_and_description() {
+        let error: RequestTokenError<std::io::Error, _> =
+            RequestTokenError::ServerResponse(StandardErrorResponse::new(
+                CoreErrorResponseType::InvalidGrant,
+                Some("AADSTS54005: OAuth2 Authorization code was already redeemed.".to_string()),
+                None,
+            ));
+        assert_eq!(
+            describe_token_exchange_error(&error),
+            "provider returned error=invalid_grant \
+             description=AADSTS54005: OAuth2 Authorization code was already redeemed."
+        );
+
+        let error: RequestTokenError<std::io::Error, _> = RequestTokenError::ServerResponse(
+            StandardErrorResponse::new(CoreErrorResponseType::InvalidClient, None, None),
+        );
+        assert_eq!(
+            describe_token_exchange_error(&error),
+            "provider returned error=invalid_client description=(none)"
+        );
+    }
 
     #[test]
     fn oidc_state_cookie_uses_host_prefix_in_secure_context() {
