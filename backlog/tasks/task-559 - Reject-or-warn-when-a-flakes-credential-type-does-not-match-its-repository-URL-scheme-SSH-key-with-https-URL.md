@@ -1,0 +1,41 @@
+---
+id: TASK-559
+title: >-
+  Reject or warn when a flake's credential type does not match its repository
+  URL scheme (SSH key with https URL)
+status: Backlog
+assignee: []
+created_date: '2026-12-17T17:59:48Z'
+labels: []
+dependencies: []
+priority: high
+type: bug
+ordinal: 591000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+## Problem
+An operator added a private GitHub flake with an https:// (or github:) repository URL and an SSH deploy key credential. Every commit evaluation then failed with:
+
+  Source materialization failed ... authorized Git commit fetch failed: fatal: could not read Username for [repository URL redacted] terminal prompts disabled
+
+The SSH key is applied only through GIT_SSH_COMMAND (packages/default/crates/cf-server/src/flake/credentials.rs), so it is ignored for HTTPS URLs. The reverse mismatch (pat/username_password netrc credential with an SSH URL) fails in the same silent way. Nothing in the UI, API or docs stops or explains this, and the error message does not point at the cause. Every commit of the flake fails evaluation.
+
+## Desired outcome
+- Adding or editing a flake with an ssh_key credential and an HTTPS-family URL (https://, git+https://, github:, gitlab:, sourcehut: shorthands) is rejected with an actionable message that shows the expected SSH form (git@<host>:<owner>/<repo>.git or git+ssh://...). The same applies to pat/username_password with an SSH URL.
+- Alternatively, if a conversion is safe and explicit, the UI offers the SSH form. No silent rewriting.
+- Existing flakes in the mismatched state are reported (for example on the flake detail view or as an attention item), not silently broken.
+- When the authorized Git fetch fails, the evaluation error names the likely cause (credential type vs URL scheme) without exposing the URL or credentials.
+- Docs: the flake/credentials guide explains which URL form each credential type needs, GitHub deploy key setup (private key in Crystal Forge, public key in GitHub, no passphrase), and that a deploy key covers only one repository (private flake inputs need their own access).
+
+## Open questions for grooming
+- Validate in the server API only, or also in the Web UI form? (Server must be authoritative.)
+- Should github:/gitlab: shorthand with ssh_key be rejected or converted?
+- Migration/backfill behavior for existing mismatched flakes.
+
+## Related
+- Reported while bringing up a new server with the ATA flake (2026-12-17).
+- TASK-440 (flake exploration UI).
+<!-- SECTION:DESCRIPTION:END -->
