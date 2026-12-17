@@ -43,7 +43,11 @@ to the same internal role extraction path.
   or missing groups deny login, while valid empty groups produce managed Viewer
   without managed memberships. Unresolved legacy ownership preserves login
   without freshness, subject to identity, activity and generation checks.
-- OIDC unverified email denial maps to HTTP 403.
+- OIDC unverified email denial (`email_verified=false`) maps to HTTP 403. An
+  absent claim, as sent by Microsoft Entra ID, is accepted. The callback test
+  `callback_rejects_only_explicitly_unverified_email` in
+  `cf-server/tests/oidc_entitlements.rs` covers both cases. See the
+  [email_verified rule](oidc-entitlement-ownership.md#ordered-callback-reconciliation).
 - Agent key-auth path remains stable:
   - accepts valid signed payloads;
   - rejects tampered payloads with `401 Unauthorized`.

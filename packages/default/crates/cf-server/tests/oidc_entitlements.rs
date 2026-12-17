@@ -1366,10 +1366,10 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
                 "iat": Utc::now().timestamp(), "exp": Utc::now().timestamp() + 300,
                 "nonce": params["nonce"], "email": email, "email_verified": true
             });
-            claims
-                .as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
+            let claims_map = claims.as_object_mut().unwrap();
+            claims_map.extend(extra.as_object().unwrap().clone());
+            // A null in `extra` omits that claim, e.g. Entra's missing email_verified.
+            claims_map.retain(|_, value| !value.is_null());
             let mut header = Header::new(Algorithm::RS256);
             header.kid = Some("callback-regression".into());
             let jwt = encode(
@@ -1951,6 +1951,52 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
             .fetch_one(&pool)
             .await?;
         assert_eq!(sessions, 0);
+        Ok(())
+    }
+
+    // TASK-558: Microsoft Entra ID never sends email_verified. Only an explicit
+    // `false` from the provider denies login; an absent claim is accepted.
+    #[sqlx::test]
+    async fn callback_rejects_only_explicitly_unverified_email(pool: PgPool) -> Result<()> {
+        let harness = Harness::new(&pool).await?;
+        let users_before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(&pool)
+            .await?;
+
+        let unverified = harness
+            .flow(
+                &pool,
+                "unverified@example.invalid",
+                "unverified-sub",
+                json!({"groups": [], "email_verified": false}),
+            )
+            .await?;
+        let response = harness.callback(&unverified).await?;
+        assert_eq!(response.status().as_u16(), 403);
+        assert!(response.headers().get("set-cookie").is_none());
+        assert_eq!(
+            response.text().await?,
+            "Email not verified by OIDC provider - cannot create/link account"
+        );
+        let users_after_denial: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
+            .fetch_one(&pool)
+            .await?;
+        assert_eq!(users_after_denial, users_before);
+
+        let absent = harness
+            .flow(
+                &pool,
+                "entra-user@example.invalid",
+                "entra-sub",
+                json!({"groups": [], "email_verified": null}),
+            )
+            .await?;
+        let owner = session_owner(&pool, &harness.callback(&absent).await?).await?;
+        let email: String = sqlx::query_scalar("SELECT email FROM users WHERE id = $1")
+            .bind(owner)
+            .fetch_one(&pool)
+            .await?;
+        assert_eq!(email, "entra-user@example.invalid");
         Ok(())
     }
 }

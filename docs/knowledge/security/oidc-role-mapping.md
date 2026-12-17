@@ -207,6 +207,11 @@ services.crystal-forge.server.oidc = {
 };
 ```
 
+Entra ID does not send the `email_verified` claim. Crystal Forge accepts a
+missing claim, so no Entra claim customization is needed for it. The ID token
+must still contain an `email` claim. See the
+[email_verified rule](oidc-entitlement-ownership.md#ordered-callback-reconciliation).
+
 ### Authentik
 
 A group named `authentik Admins` contains a space and cannot be a mapping name. Rename the group in the identity provider, for example to `authentik-admins`, or send a different claim value.

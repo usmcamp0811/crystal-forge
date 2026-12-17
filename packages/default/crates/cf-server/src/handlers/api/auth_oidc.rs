@@ -343,18 +343,23 @@ pub async fn oidc_callback(
         user_info.subject
     );
 
-    // SECURITY: Require email_verified=true before account linking/creation
-    // Prevents account takeover on providers that don't verify email addresses
     let email = user_info.email.as_ref().ok_or(OidcError::MissingEmail)?;
 
-    if !user_info.email_verified {
-        tracing::error!(
-            "Email not verified by provider (email_verified=false) - rejecting authentication"
-        );
-        return Err(OidcError::UnverifiedEmail);
+    // SECURITY: Reject only an explicit `email_verified=false`. Accept an absent
+    // claim because some providers (Microsoft Entra ID) never send it.
+    // Accepting it is safe because the account is selected by (provider, sub,
+    // issuer) below, never by email, and an email collision fails creation
+    // rather than linking. Email is profile and notification data only.
+    match user_info.email_verified {
+        Some(false) => {
+            tracing::error!(
+                "Email not verified by provider (email_verified=false) - rejecting authentication"
+            );
+            return Err(OidcError::UnverifiedEmail);
+        }
+        Some(true) => tracing::debug!("Email verified by provider"),
+        None => tracing::debug!("Provider sent no email_verified claim; email is unverified"),
     }
-
-    tracing::debug!("Email verified by provider");
 
     // SECURITY: Bind account using stable OIDC identity (sub + iss), NOT email
     // This prevents account takeover when emails are reassigned at the provider level

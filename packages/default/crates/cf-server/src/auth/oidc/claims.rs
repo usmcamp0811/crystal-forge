@@ -14,8 +14,12 @@ pub struct OidcUserInfo {
     /// Email address
     pub email: Option<String>,
 
-    /// Email verified flag
-    pub email_verified: bool,
+    /// Provider assertion about the email address (`email_verified` claim).
+    ///
+    /// `None` means the provider did not send the claim (or sent `null`).
+    /// Microsoft Entra ID never sends it. The callback rejects only
+    /// `Some(false)`; see `docs/knowledge/security/oidc-entitlement-ownership.md`.
+    pub email_verified: Option<bool>,
 
     /// Full display name
     pub display_name: Option<String>,
@@ -78,14 +82,13 @@ impl ClaimExtractor {
         let email = typed_email
             .or_else(|| self.extract_string_claim(custom_claims, &self.config.email_claim));
 
-        // Extract email_verified - prefer typed claim, fall back to custom claim
-        let email_verified = typed_email_verified
-            .or_else(|| {
-                custom_claims
-                    .get("email_verified")
-                    .and_then(|v| v.as_bool())
-            })
-            .unwrap_or(false);
+        // Extract email_verified - prefer typed claim, fall back to custom claim.
+        // Keep absence distinct from `false`: some providers never send it.
+        let email_verified = typed_email_verified.or_else(|| {
+            custom_claims
+                .get("email_verified")
+                .and_then(|v| v.as_bool())
+        });
 
         // Extract display name - prefer typed claim, fall back to custom claim
         let display_name = typed_name
@@ -308,7 +311,7 @@ mod tests {
 
         assert_eq!(user_info.subject, "user-123");
         assert_eq!(user_info.email, Some("user@example.com".to_string()));
-        assert!(user_info.email_verified);
+        assert_eq!(user_info.email_verified, Some(true));
         assert_eq!(user_info.display_name, Some("John Doe".to_string()));
         assert_eq!(user_info.given_name, Some("John".to_string()));
         assert_eq!(user_info.family_name, Some("Doe".to_string()));
@@ -390,9 +393,38 @@ mod tests {
 
         assert_eq!(user_info.subject, "user-456");
         assert_eq!(user_info.email, None);
-        assert!(!user_info.email_verified);
+        assert_eq!(user_info.email_verified, None);
         assert_eq!(user_info.display_name, None);
         assert!(user_info.roles.is_empty());
+    }
+
+    #[test]
+    fn extract_user_info_keeps_email_verified_absence_distinct_from_false() {
+        let extractor = ClaimExtractor::new(default_config());
+        let extract = |typed: Option<bool>, custom: HashMap<String, Value>| {
+            extractor
+                .extract_user_info(
+                    Some("user@example.com".to_string()),
+                    typed,
+                    None,
+                    None,
+                    None,
+                    None,
+                    &custom,
+                    "user-789".to_string(),
+                )
+                .unwrap()
+                .email_verified
+        };
+
+        // Microsoft Entra ID omits the claim; absence must not become `false`.
+        assert_eq!(extract(None, HashMap::new()), None);
+        let null_claim = HashMap::from([("email_verified".to_string(), Value::Null)]);
+        assert_eq!(extract(None, null_claim), None);
+        let false_claim = HashMap::from([("email_verified".to_string(), json!(false))]);
+        assert_eq!(extract(None, false_claim), Some(false));
+        assert_eq!(extract(Some(false), HashMap::new()), Some(false));
+        assert_eq!(extract(Some(true), HashMap::new()), Some(true));
     }
 
     #[test]
