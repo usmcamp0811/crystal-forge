@@ -4,6 +4,9 @@ title: Generated key pair modal opens behind the Register system modal
 status: In Progress
 assignee: []
 created_date: '2026-12-17T18:07:45Z'
+updated_date: '2026-12-17T18:08:23Z'
+field_updated_at:
+  content: '2026-12-17T18:08:23.437Z'
 labels: []
 dependencies: []
 priority: high
@@ -40,3 +43,10 @@ None.
 - [ ] #2 Use public key fills the register form's public key and closes only the key pair dialog
 - [ ] #3 Integration coverage asserts the stacking and interaction
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+LOCK: OpenCode (claude-opus-5-5) on vm-agent in /home/mcamp/code/crystal-forge/TASK-558-entra-email-verified
+User authorized (2026-12-17) delivering this on MR !362 (branch TASK-558-entra-email-verified).
+<!-- SECTION:NOTES:END -->
