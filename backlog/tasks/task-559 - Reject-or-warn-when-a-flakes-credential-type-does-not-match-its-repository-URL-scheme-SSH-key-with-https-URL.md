@@ -3,9 +3,13 @@ id: TASK-559
 title: >-
   Reject or warn when a flake's credential type does not match its repository
   URL scheme (SSH key with https URL)
-status: Backlog
+status: In Progress
 assignee: []
 created_date: '2026-12-17T17:59:48Z'
+updated_date: '2026-12-17T18:07:35Z'
+field_updated_at:
+  status: '2026-12-17T18:07:35.494Z'
+  content: '2026-12-17T18:07:35.495Z'
 labels: []
 dependencies: []
 priority: high
@@ -39,3 +43,11 @@ The SSH key is applied only through GIT_SSH_COMMAND (packages/default/crates/cf-
 - Reported while bringing up a new server with the ATA flake (2026-12-17).
 - TASK-440 (flake exploration UI).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+LOCK: OpenCode (claude-opus-5-5) on vm-agent in /home/mcamp/code/crystal-forge/TASK-558-entra-email-verified
+User authorized (2026-12-17) delivering this on MR !362 (branch TASK-558-entra-email-verified) with TASK-558, instead of a separate branch.
+Decisions (user): reject credential/URL-scheme mismatches on save; include a suggested URL in the error; the user changes the URL manually (no automatic rewriting). Applies to credential PUT/PATCH, flake URL update and connection test; evaluation of already-mismatched flakes fails early with the same actionable message. No data migration.
+<!-- SECTION:NOTES:END -->
