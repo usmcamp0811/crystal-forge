@@ -72,6 +72,26 @@ exports.run = async (ctx) => {
         await dismissCoach();
         ctx.emit(`shell.route.${label}`, { path, heading: title });
       }
+      // TASK-561: Register builder takes the bare base64 key that cf-keygen
+      // writes. The server rejects an OpenSSH key, so the form must too.
+      await link(sidebar, "/builders").click();
+      await expect(heading("Builders")).toBeVisible();
+      await dismissCoach();
+      await page.getByRole("button", { name: "Register builder", exact: true }).click();
+      const builderForm = page.locator(".modal");
+      const builderKey = builderForm.getByPlaceholder("Base64-encoded Ed25519 public key", { exact: true });
+      const registerBuilder = builderForm.getByRole("button", { name: "Register builder", exact: true });
+      const bareKey = "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="; // RFC 8032 test 1
+      await expect(registerBuilder).toBeDisabled();
+      await builderKey.fill(`ssh-ed25519 ${bareKey}`);
+      await expect(builderForm.getByText("Public key must be a base64-encoded Ed25519 key", { exact: true })).toBeVisible();
+      await expect(registerBuilder).toBeDisabled();
+      await builderKey.fill(`${bareKey}\n`);
+      await expect(builderForm.getByText("Key format looks valid", { exact: true })).toBeVisible();
+      await expect(registerBuilder).toBeEnabled();
+      await ctx.screenshot("shell-register-builder-key");
+      await builderForm.getByRole("button", { name: "Cancel", exact: true }).click();
+      await expect(builderForm).toHaveCount(0);
       await link(sidebar, "/profile").click();
       await expect(page).toHaveURL(ctx.url("/profile"));
       await expect(heading("Profile & Preferences")).toBeVisible();
