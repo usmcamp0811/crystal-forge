@@ -93,9 +93,38 @@ async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
         .init();
+    log_agent_public_key();
     // Initialize agent state with deployment manager
     let agent_state = Arc::new(Mutex::new(AgentState::new()?));
     watch_system(agent_state).await
+}
+
+/// Logs the agent's public key so an operator can register it from the journal.
+///
+/// The NixOS module can generate the key on first start; logging it at every
+/// start keeps it findable after that message has rotated out. A key that
+/// cannot be read is reported here and again by each failing report.
+fn log_agent_public_key() {
+    let public_key = CrystalForgeConfig::load()
+        .and_then(|cfg| agent_public_key(&fs::read_to_string(&cfg.client.private_key)?));
+    match public_key {
+        Ok(key) => info!("Agent public key (register it for this system in Crystal Forge): {key}"),
+        Err(e) => warn!("Cannot derive the agent public key: {e:#}"),
+    }
+}
+
+/// Derives the base64 Ed25519 public key from a base64 private key file body.
+fn agent_public_key(private_key_b64: &str) -> Result<String> {
+    let key_bytes = STANDARD
+        .decode(private_key_b64.trim())
+        .context("failed to decode base64 private key")?;
+    let signing_key = SigningKey::from_bytes(
+        key_bytes
+            .as_slice()
+            .try_into()
+            .context("expected a 32-byte Ed25519 private key")?,
+    );
+    Ok(STANDARD.encode(signing_key.verifying_key().to_bytes()))
 }
 
 fn activation_report_target(
@@ -740,6 +769,18 @@ pub async fn watch_system(agent_state: Arc<Mutex<AgentState>>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn agent_public_key_matches_rfc8032_test_vector() {
+        // RFC 8032 section 7.1, test 1.
+        let private_key = "nWGxne/9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A=\n";
+        assert_eq!(
+            agent_public_key(private_key).unwrap(),
+            "11qYAYKxCrfVS/7TyWQHOg7hcvPapiMlrwIaaPcHURo="
+        );
+        assert!(agent_public_key("not base64!").is_err());
+        assert!(agent_public_key(&STANDARD.encode([1_u8; 16])).is_err());
+    }
 
     /// Writes an executable test fixture without a writable descriptor in this
     /// process; see `cf_agent`'s `test_fixtures` module for the `ETXTBSY` race

@@ -79,7 +79,9 @@ Modules/Inputs remain unavailable, not known-empty collections.
 
 ### Generating a Key Pair
 
-For a managed system without an Ed25519 key pair, use **Generate Key Pair** in
+For a managed system, the simplest key is the one the agent generates on its first
+start: deploy the agent first, then paste `/var/lib/crystal-forge-agent/agent.pub`
+(see [Step 6](onboarding-step-6-agent-deployment.md)). You can also use **Generate Key Pair** in
 the form. The UI displays both keys; the server stores the enrollment public key.
 External and reference registrations do not use this step.
 
