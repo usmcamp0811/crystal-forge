@@ -4,6 +4,7 @@ title: Register builder form requires an ssh-ed25519 prefix that the server reje
 status: In Progress
 assignee: []
 created_date: '2026-12-21T20:57:47Z'
+updated_date: '2026-12-21T22:10:51Z'
 labels: []
 dependencies: []
 priority: high
@@ -44,7 +45,7 @@ Farm build of .#web-ui, Access integration scenario.
 <!-- AC:BEGIN -->
 - [ ] #1 Pasting the contents of builder-api.pub enables Register builder
 - [ ] #2 A key with an ssh-ed25519 prefix or any other key the server would reject shows the reason and keeps Register builder disabled
-- [ ] #3 Placeholder, help text and onboarding docs describe the bare base64 key and the path /var/lib/crystal-forge/builder-api.pub
+- [x] #3 Placeholder, help text and onboarding docs describe the bare base64 key and the path /var/lib/crystal-forge/builder-api.pub
 - [ ] #4 Integration coverage asserts the accepted and rejected key formats
 <!-- AC:END -->
 
