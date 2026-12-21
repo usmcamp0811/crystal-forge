@@ -74,6 +74,7 @@ exports.run = async (ctx) => {
       }
       // TASK-561: Register builder takes the bare base64 key that cf-keygen
       // writes. The server rejects an OpenSSH key, so the form must too.
+      // TASK-563: the remove confirmations open on top of Edit builder.
       await link(sidebar, "/builders").click();
       await expect(heading("Builders")).toBeVisible();
       await dismissCoach();
@@ -90,8 +91,33 @@ exports.run = async (ctx) => {
       await expect(builderForm.getByText("Key format looks valid", { exact: true })).toBeVisible();
       await expect(registerBuilder).toBeEnabled();
       await ctx.screenshot("shell-register-builder-key");
-      await builderForm.getByRole("button", { name: "Cancel", exact: true }).click();
+      await builderForm.getByPlaceholder("e.g. hydra-03", { exact: true }).fill("access-key-format");
+      const [created] = await Promise.all([
+        page.waitForResponse((r) => new URL(r.url()).pathname === "/api/v1/builders" && r.request().method() === "POST"),
+        registerBuilder.click(),
+      ]);
+      expect(created.status()).toBe(200);
+      expect(created.request().postDataJSON().public_key).toBe(bareKey);
+      const builderId = (await created.json()).builder.id;
       await expect(builderForm).toHaveCount(0);
+      const card = page.locator(".sys-card").filter({ hasText: "access-key-format" });
+      await card.getByRole("button", { name: "Edit", exact: true }).click();
+      const editForm = page.locator(".modal").filter({ hasText: "Edit access-key-format" });
+      await editForm.getByRole("button", { name: "Remove builder", exact: true }).click();
+      // Playwright's click fails if another layer covers the dialog's button.
+      const firstConfirm = page.getByRole("dialog", { name: "Delete builder permanently?", exact: true });
+      await expect(firstConfirm).toBeVisible();
+      await ctx.screenshot("shell-remove-builder-confirm");
+      await firstConfirm.getByRole("button", { name: "Continue", exact: true }).click();
+      const finalConfirm = page.getByRole("dialog", { name: "Final confirmation required", exact: true });
+      const [deleted] = await Promise.all([
+        page.waitForResponse((r) => new URL(r.url()).pathname === `/api/v1/builders/${builderId}/permanent` && r.request().method() === "DELETE"),
+        finalConfirm.getByRole("button", { name: "Delete Permanently", exact: true }).click(),
+      ]);
+      expect(deleted.ok()).toBe(true);
+      await page.reload();
+      await expect(heading("Builders")).toBeVisible();
+      await expect(page.locator(".sys-card").filter({ hasText: "access-key-format" })).toHaveCount(0);
       await link(sidebar, "/profile").click();
       await expect(page).toHaveURL(ctx.url("/profile"));
       await expect(heading("Profile & Preferences")).toBeVisible();
