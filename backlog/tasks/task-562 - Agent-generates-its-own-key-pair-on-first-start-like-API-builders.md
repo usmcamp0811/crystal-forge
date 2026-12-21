@@ -4,6 +4,7 @@ title: Agent generates its own key pair on first start, like API builders
 status: In Progress
 assignee: []
 created_date: '2026-12-21T21:43:29Z'
+updated_date: '2026-12-21T22:10:48Z'
 labels: []
 dependencies: []
 priority: high
@@ -43,16 +44,25 @@ Farm build of cf-agent and its unit tests; module evaluation; integration-delive
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 With client.private_key unset, the first agent start creates agent.key (mode 0600) and agent.pub and prints the public key in the journal
-- [ ] #2 A restart does not replace an existing key
-- [ ] #3 The agent logs its base64 public key at each start
-- [ ] #4 Setting client.private_key keeps the current behavior
-- [ ] #5 Onboarding docs describe registering the self-generated key
+- [x] #1 With client.private_key unset, the first agent start creates agent.key (mode 0600) and agent.pub and prints the public key in the journal
+- [x] #2 A restart does not replace an existing key
+- [x] #3 The agent logs its base64 public key at each start
+- [x] #4 Setting client.private_key keeps the current behavior
+- [x] #5 Onboarding docs describe registering the self-generated key
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 LOCK: OpenCode (claude-opus-5-5) on vm-agent in /home/mcamp/code/crystal-forge/TASK-558-entra-email-verified
-User authorized (2026-12-21) delivering this on MR !362 (branch TASK-558-entra-email-verified); agent logs its public key every start; FMF module unchanged for now.
+User authorized (2026-12-21) delivering this on MR !362; agent logs its public key every start.
+
+Implemented in d79a44ea (module preStart + cf-agent startup log), docs follow-up commit (module configuration example, troubleshooting).
+Verification:
+- Module evaluation (scratch eval of nixosModules.crystal-forge): private_key unset -> preStart runs cf-keygen for /var/lib/crystal-forge-agent/agent.key, no assertion fails; private_key set -> no keygen step.
+- Key snippet run locally with the real cf-keygen: agent.key 0600, agent.pub 0644, second run keeps the key.
+- Live: user deployed ata-hq-nuc-1 and ata-hq-strix (private_key = null via fmf 2358d7b3e); agents generated keys, logged them, were registered and checked in (user report 2026-12-21).
+- rustfmt --check agent.rs PASS (store rustfmt 1.99.1).
+- NOT confirmed at handoff: farm build of .#agent with the new unit test (was still running); no integration scenario covers the generated-key path (existing ones set private_key). MR CI pending.
+Follow-ups: FMF default still uses a provided private.key; hosts opt in with client.private_key = null.
 <!-- SECTION:NOTES:END -->
