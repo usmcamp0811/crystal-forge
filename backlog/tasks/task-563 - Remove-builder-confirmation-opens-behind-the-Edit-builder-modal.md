@@ -4,6 +4,7 @@ title: Remove builder confirmation opens behind the Edit builder modal
 status: In Progress
 assignee: []
 created_date: '2026-12-21T22:15:08Z'
+updated_date: '2026-12-21T22:41:28Z'
 labels: []
 dependencies: []
 priority: high
@@ -48,4 +49,6 @@ Farm build of .#web-ui; Access integration (register, edit, remove through both 
 <!-- SECTION:NOTES:BEGIN -->
 LOCK: OpenCode (claude-opus-5-5) on vm-agent in /home/mcamp/code/crystal-forge/TASK-558-entra-email-verified
 User reported 2026-12-21; delivered on MR !362 like TASK-560/561/562. No live preview (VM).
+
+Verification at d1429370: nix build -j0 .#web-ui exit 0 (/nix/store/9f4qgmn7pyipl9fdkvdgdf02z8mdbnjx-crystal-forge-web-ui-0.1.0). rustfmt --check confirm_dialog.rs PASS. NOT RUN: Access integration (shell-routes) and browser check; MR CI pending.
 <!-- SECTION:NOTES:END -->
