@@ -4,6 +4,9 @@ title: 'M5 slice 2: POA&M GET routes and Profile audience choice for api tokens'
 status: To Do
 assignee: []
 created_date: '2026-12-22T16:14:56Z'
+updated_date: '2026-12-22T23:04:50Z'
+field_updated_at:
+  content: '2026-12-22T23:04:50.170Z'
 labels:
   - security
   - agent-access
@@ -44,4 +47,6 @@ Database tests for POA&M session vs bearer parity, including the full-or-not-fou
 - [ ] #5 Token list and detail show the audience
 - [ ] #6 OpenAPI file and OKF REST token page include the POA&M routes
 - [ ] #7 Access integration scenario covers creating an api token in the Profile UI and reading /poams with it
+- [ ] #8 Token detail subtitle, list and rotation reveal are audience-aware: an api token never shows MCP labels or MCP connection instructions
+- [ ] #9 Release gate: slice 1 and slice 2 ship together
 <!-- AC:END -->
