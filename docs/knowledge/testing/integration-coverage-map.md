@@ -1501,7 +1501,7 @@ Python helpers (`driver.py`), available in the scenario body:
 | `receipt(key, value)` / `receipts()` | Write-once runtime identities (generated IDs, store paths). |
 | `wait_for(predicate, what, timeout, interval=1.0)` | Bounded polling with a named condition. |
 | `http(node, method, path, body=None, session=None, csrf=False, base="http://localhost:3000")` | curl from `node`; returns `(status, json_or_text)`; named cookie jars; `csrf=True` sends `x-csrf-token` from the jar. |
-| `sql_json(node, query, database="crystal_forge")` | Read query as postgres; returns a list of dicts. Authoritative reads only. |
+| `sql_json(node, query, database="crystal_forge", *, file_result=False)` | Read query as postgres; returns a list of dicts. Authoritative reads only. Set `file_result=True` for large results such as the full STIG snapshot to bypass VM command output. Transfer files are removed, and JSON parse errors report the size and location without logging row contents. |
 | `run_browser(node, spec, viewport="desktop", base_url=...)` | Runs `/etc/cf-it/specs/<spec>.cjs`; merges emitted receipts; copies artifacts. |
 | `assert_store_absent(node, path)` | Fails if the path is valid or present as a file. |
 | `unit_stopped(node, unit)`, `unit_killed(node, unit, signal)`, `network_blocked(node, host, port=None)` | Named, recorded fault injection. |

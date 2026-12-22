@@ -40,7 +40,7 @@ def _stig_snapshot():
         "WHERE action='xccdf_imported'",
     ]
     return sql_json(controller, "SELECT * FROM (" + " UNION ALL ".join(selects) +
-                    ") snapshot ORDER BY table_name, row::text")
+                    ") snapshot ORDER BY table_name, row::text", file_result=True)
 
 
 def _stig_release_rows(release):
