@@ -4,9 +4,10 @@ title: 'M5: read-only api audience access tokens for allow-listed REST GET route
 status: In Progress
 assignee: []
 created_date: '2026-12-22T16:13:55Z'
-updated_date: '2026-12-22T16:16:21Z'
+updated_date: '2026-12-22T23:04:17Z'
 field_updated_at:
   status: '2026-12-22T16:16:21.284Z'
+  content: '2026-12-22T23:04:17.132Z'
 labels:
   - security
   - agent-access
@@ -156,3 +157,9 @@ ships, the interim path is `POST /mcp` with `list_remediation_work`.
 - [ ] #3 Every allow-listed route in the description accepts an api token with its scope; every other route rejects it with 401
 - [ ] #4 OKF docs and the OpenAPI file describe exactly the allow-list and are linked from the API and security indexes
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Owner decisions after review of !363 (2026-12-22): (1) /api/v1/cves/:cve_id/fleet removed from the allow-list (service is browser-session only, no restricted projection of dispositions/assignees). (2) /systems/:id/cves, /cve-inventory, /cve-inventory-page require cves:read AND poams:read (rows carry POA&M summaries). (3) An api token is always CredentialIdentity::Restricted with its immutable grant, never BrowserSession; reads that refresh authority intersect the grant with owner state in their transaction; POA&M data is full or not found. (4) Admission takes the per-token concurrency permit before database work and runs under a 30 s deadline. (5) Profile UI audience labels and reveal instructions are deferred to slice 2; slice 1 must not be released to users without slice 2. (6) The REST api audience is recorded as an M5 amendment in docs/knowledge/security/agent-access-tokens-mcp-remediation-context.md.
+<!-- SECTION:NOTES:END -->
