@@ -5630,7 +5630,8 @@ pub struct AccessTokenPolicyDto {
     pub enabled: bool,
     /// MCP consumer status.
     pub mcp: AccessTokenMcpDto,
-    /// Always `mcp`.
+    /// Always `mcp`: the audience of [`Self::scopes`]. Kept for deployed Web
+    /// UI builds.
     pub audience: String,
     /// Preselected lifetime in days.
     pub default_lifetime_days: u32,
@@ -5642,8 +5643,11 @@ pub struct AccessTokenPolicyDto {
     pub max_active_tokens: u32,
     /// Active environments the owner may select, sorted by name.
     pub environments: Vec<AccessTokenPolicyEnvironmentDto>,
-    /// Full scope catalog with availability for this owner.
+    /// Scope catalog of the `mcp` audience with availability for this owner.
     pub scopes: Vec<AccessTokenPolicyScopeDto>,
+    /// Scope catalog of the `api` audience (REST GET allow-list,
+    /// TASK-534.10.1): `cves:read`, `poams:read` and `systems:read`.
+    pub api_scopes: Vec<AccessTokenPolicyScopeDto>,
     /// Set when the owner cannot create a token now.
     pub create_blocked: Option<AccessTokenCreateBlockedDto>,
     /// `true` when the owner has any external identity row. An OIDC-owned
@@ -5667,7 +5671,8 @@ pub struct CreateAccessTokenRequest {
     /// Display name, 1 to 100 characters after trimming.
     #[serde(default)]
     pub name: Option<String>,
-    /// Must be `mcp`.
+    /// `mcp` (authenticates `POST /mcp`) or `api` (authenticates the REST GET
+    /// allow-list). Each scope must belong to the audience.
     #[serde(default)]
     pub audience: Option<String>,
     /// Lifetime in days, `1..=max_lifetime_days`.

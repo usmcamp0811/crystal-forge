@@ -8157,6 +8157,7 @@ async fn cve_dashboard_reads_scope_before_aggregation_and_count_distinct_hosts(p
             &AuthenticatedUser {
                 user_id,
                 roles: vec![role],
+                token_environment_ids: None,
             },
         )
         .await
@@ -8171,6 +8172,7 @@ async fn cve_dashboard_reads_scope_before_aggregation_and_count_distinct_hosts(p
         &AuthenticatedUser {
             user_id: hidden.user_id,
             roles: vec![AuthRole::Admin],
+            token_environment_ids: None,
         },
     )
     .await

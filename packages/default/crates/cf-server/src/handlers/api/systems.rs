@@ -2,7 +2,7 @@
 pub mod evaluation_lifecycle;
 
 use axum::{
-    Json,
+    Extension, Json,
     extract::{Path, Query, State},
     http::{HeaderMap, StatusCode},
     response::IntoResponse,
@@ -26,11 +26,13 @@ use crate::api::models::{
     SystemSummary, SystemVulnerability, SystemsListParams, UpdateSystemPublicKeyRequest,
     UpdateSystemRequest, VerifyGenerationClosureRequest, VerifyGenerationClosureResponse,
 };
+use crate::auth::api_token::ApiTokenActor;
 use crate::auth::models::Role;
 use crate::handlers::agent_request::CFState;
 use crate::handlers::api::auth_session::require_csrf;
 use crate::handlers::api::rbac::{
-    authenticated_user_roles, extract_request_origin, require_viewer_or_above,
+    authenticated_reader, authenticated_user_roles, extract_request_origin, reader_environment_ids,
+    require_viewer_or_above,
 };
 use crate::models::auth_identity::AuthRole;
 use crate::models::config_observations::{
@@ -86,27 +88,38 @@ const ALLOWED_CVE_JUSTIFICATION_CATEGORIES: &[&str] = &[
     "vendor_pending_fix",
 ];
 
+/// Lists the systems that the caller may see.
+///
+/// Also accepts an `api` access token with `systems:read`
+/// (`auth::api_token::API_TOKEN_ROUTES`); the token reads as a Viewer limited
+/// to its effective environments.
 pub async fn list_systems(
     State(state): State<CFState>,
     State(pool): State<PgPool>,
     headers: HeaderMap,
+    api_token: Option<Extension<ApiTokenActor>>,
     Query(params): Query<SystemsListParams>,
 ) -> impl IntoResponse {
-    let Some((user_id, roles)) = authenticated_user_roles(&pool, &headers).await else {
+    let Some(reader) = authenticated_reader(&pool, &headers, api_token.as_deref()).await else {
         return forbidden();
     };
 
-    let Some(caller_role) = highest_role(&roles) else {
+    let Some(caller_role) = highest_role(&reader.roles) else {
         return forbidden();
     };
 
-    let environment_memberships = match get_user_environment_membership_ids(&pool, user_id).await {
+    let environment_memberships = match reader_environment_ids(&pool, &reader).await {
         Ok(value) => value,
         Err(_) => return internal_error("Failed to load environment memberships"),
     };
 
     // Create service context and delegate to service layer
-    let ctx = SystemsListContext::new(user_id, roles, environment_memberships, &params);
+    let ctx = SystemsListContext::new(
+        reader.user_id,
+        reader.roles,
+        environment_memberships,
+        &params,
+    );
 
     // Call the service layer for server-side filtering/sorting/pagination
     match crate::services::systems::list_systems_for_user(
@@ -181,26 +194,30 @@ pub async fn get_system(
     State(state): State<CFState>,
     State(pool): State<PgPool>,
     headers: HeaderMap,
+    api_token: Option<Extension<ApiTokenActor>>,
     Path(system_id): Path<Uuid>,
 ) -> impl IntoResponse {
-    let Some((user_id, roles)) = authenticated_user_roles(&pool, &headers).await else {
+    let Some(reader) = authenticated_reader(&pool, &headers, api_token.as_deref()).await else {
         return forbidden();
     };
 
-    let Some(caller_role) = highest_role(&roles) else {
+    let Some(caller_role) = highest_role(&reader.roles) else {
         return forbidden();
     };
     // SECURITY: The base response must enforce the same boundary as its
     // configuration subrequests and retain that authorization while loading
     // details. Admin access does not depend on mutable environment scope.
+    // An `api` token caller is never Admin and is limited to its effective
+    // environments.
     let mut guard = if caller_role == Role::Admin {
         None
     } else {
         match super::compliance::lock_receiver_read_scope(
             &pool,
-            user_id,
+            reader.user_id,
             caller_role,
             Some(system_id),
+            reader.token_environment_ids.as_ref(),
         )
         .await
         {
@@ -1411,21 +1428,27 @@ fn is_full_commit_sha(value: &str) -> bool {
     matches!(value.len(), 40 | 64) && value.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
+/// Returns the current exact CVE findings of one visible system.
+///
+/// Also accepts an `api` access token with `cves:read`; the token reads as a
+/// Viewer limited to its effective environments.
 pub async fn get_system_cves(
     State(pool): State<PgPool>,
     headers: HeaderMap,
+    api_token: Option<Extension<ApiTokenActor>>,
     Path(system_id): Path<Uuid>,
 ) -> impl IntoResponse {
-    let Some((user_id, roles)) = authenticated_user_roles(&pool, &headers).await else {
+    let Some(reader) = authenticated_reader(&pool, &headers, api_token.as_deref()).await else {
         return forbidden();
     };
+    let user_id = reader.user_id;
 
-    let Some(caller_role) = highest_role(&roles) else {
+    let Some(caller_role) = highest_role(&reader.roles) else {
         return forbidden();
     };
 
     // Load environment memberships for scoped access control
-    let environment_memberships = match load_membership_environment_ids(&pool, user_id).await {
+    let environment_memberships = match reader_environment_ids(&pool, &reader).await {
         Ok(value) => value,
         Err(_) => return internal_error("Failed to load environment memberships"),
     };
@@ -1524,15 +1547,17 @@ pub async fn get_system_cves(
 pub async fn get_system_cve_inventory(
     State(pool): State<PgPool>,
     headers: HeaderMap,
+    api_token: Option<Extension<ApiTokenActor>>,
     Path(system_id): Path<Uuid>,
 ) -> impl IntoResponse {
-    let Some((user_id, roles)) = authenticated_user_roles(&pool, &headers).await else {
+    let Some(reader) = authenticated_reader(&pool, &headers, api_token.as_deref()).await else {
         return forbidden();
     };
-    let Some(caller_role) = highest_role(&roles) else {
+    let user_id = reader.user_id;
+    let Some(caller_role) = highest_role(&reader.roles) else {
         return forbidden();
     };
-    let environment_memberships = match load_membership_environment_ids(&pool, user_id).await {
+    let environment_memberships = match reader_environment_ids(&pool, &reader).await {
         Ok(value) => value,
         Err(_) => return internal_error("Failed to load environment memberships"),
     };
@@ -1669,16 +1694,18 @@ pub async fn get_system_cve_inventory(
 pub async fn get_system_cve_inventory_page(
     State(pool): State<PgPool>,
     headers: HeaderMap,
+    api_token: Option<Extension<ApiTokenActor>>,
     Path(system_id): Path<Uuid>,
     Query(params): Query<SystemCveInventoryParams>,
 ) -> impl IntoResponse {
-    let Some((user_id, roles)) = authenticated_user_roles(&pool, &headers).await else {
+    let Some(reader) = authenticated_reader(&pool, &headers, api_token.as_deref()).await else {
         return forbidden();
     };
-    let Some(caller_role) = highest_role(&roles) else {
+    let user_id = reader.user_id;
+    let Some(caller_role) = highest_role(&reader.roles) else {
         return forbidden();
     };
-    let environment_memberships = match load_membership_environment_ids(&pool, user_id).await {
+    let environment_memberships = match reader_environment_ids(&pool, &reader).await {
         Ok(value) => value,
         Err(_) => return internal_error("Failed to load environment memberships"),
     };
@@ -5822,6 +5849,7 @@ mod tests {
             State(state.clone()),
             State(pool.clone()),
             admin.clone(),
+            None,
             Query(params.clone()),
         )
         .await
@@ -5834,6 +5862,7 @@ mod tests {
             State(state.clone()),
             State(pool.clone()),
             operator.clone(),
+            None,
             Query(params),
         )
         .await
@@ -5854,6 +5883,7 @@ mod tests {
                 State(state.clone()),
                 State(pool.clone()),
                 headers,
+                None,
                 Query(SystemsListParams {
                     tag: tag.map(str::to_string),
                     search: search.map(str::to_string),
@@ -5880,6 +5910,7 @@ mod tests {
             State(state.clone()),
             State(pool.clone()),
             operator.clone(),
+            None,
             Path(ids[0]),
         )
         .await
@@ -6126,6 +6157,7 @@ mod tests {
             State(state.clone()),
             State(pool.clone()),
             admin.clone(),
+            None,
             Query(SystemsListParams {
                 management_mode: Some(ManagementMode::Reference),
                 ..Default::default()
@@ -6797,6 +6829,7 @@ mod tests {
             State(state),
             State(pool),
             HeaderMap::new(),
+            None,
             Query(SystemsListParams::default()),
         )
         .await
@@ -6814,6 +6847,7 @@ mod tests {
             State(state),
             State(pool),
             HeaderMap::new(),
+            None,
             Path(Uuid::parse_str("00000000-0000-0000-0000-000000000001").expect("uuid")),
         )
         .await
@@ -6831,6 +6865,7 @@ mod tests {
         let response = get_system_cves(
             State(pool),
             HeaderMap::new(),
+            None,
             Path(Uuid::parse_str("00000000-0000-0000-0000-000000000001").expect("uuid")),
         )
         .await
@@ -6848,6 +6883,7 @@ mod tests {
         let response = get_system_cve_inventory(
             State(pool),
             HeaderMap::new(),
+            None,
             Path(Uuid::parse_str("00000000-0000-0000-0000-000000000001").expect("uuid")),
         )
         .await
@@ -6865,6 +6901,7 @@ mod tests {
         let response = get_system_cve_inventory_page(
             State(pool),
             HeaderMap::new(),
+            None,
             Path(Uuid::parse_str("00000000-0000-0000-0000-000000000001").expect("uuid")),
             Query(SystemCveInventoryParams::default()),
         )
@@ -7011,6 +7048,7 @@ mod tests {
         let invalid_query = get_system_cve_inventory_page(
             State(pool.clone()),
             headers.clone(),
+            None,
             Path(absent_system),
             Query(SystemCveInventoryParams {
                 limit: Some(0),
@@ -7023,15 +7061,20 @@ mod tests {
         // validation, so malformed input cannot disclose its visibility.
         assert_eq!(invalid_query.status(), StatusCode::NOT_FOUND);
 
-        let absent_legacy =
-            get_system_cve_inventory(State(pool.clone()), headers.clone(), Path(absent_system))
-                .await
-                .into_response();
+        let absent_legacy = get_system_cve_inventory(
+            State(pool.clone()),
+            headers.clone(),
+            None,
+            Path(absent_system),
+        )
+        .await
+        .into_response();
         assert_eq!(absent_legacy.status(), StatusCode::NOT_FOUND);
 
         let absent_with_malformed_cursor = get_system_cve_inventory_page(
             State(pool),
             headers,
+            None,
             Path(absent_system),
             Query(SystemCveInventoryParams {
                 after: Some("not-a-cursor".into()),

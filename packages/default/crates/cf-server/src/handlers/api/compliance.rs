@@ -429,8 +429,14 @@ pub async fn get_compliance_bundle_systems(
     let mut guard = if has_admin_role(&roles) {
         None
     } else {
-        match lock_receiver_read_scope(&pool, user_id, crate::auth::models::Role::Viewer, None)
-            .await
+        match lock_receiver_read_scope(
+            &pool,
+            user_id,
+            crate::auth::models::Role::Viewer,
+            None,
+            None,
+        )
+        .await
         {
             Ok(guard) => Some(guard),
             Err(response) => return response,
@@ -486,14 +492,20 @@ pub struct BundleVersionQuery {
 ///
 /// Returns the same 404 for missing and inaccessible targets. Returns 500 on
 /// transaction or lock-query failure. Dropping a failed guard rolls it back.
-pub(super) async fn lock_receiver_read_scope(
-    pool: &PgPool,
+///
+/// `token_environments` is `Some` only for an `api` access token caller
+/// (`AuthenticatedUser::token_environment_ids`). It replaces the membership
+/// read: the token's effective environments were fixed at admission, so no
+/// membership row is locked for that caller.
+pub(super) async fn lock_receiver_read_scope<'p>(
+    pool: &'p PgPool,
     user_id: Uuid,
     role: crate::auth::models::Role,
     target: Option<Uuid>,
-) -> Result<(sqlx::Transaction<'_, sqlx::Postgres>, Vec<Uuid>), axum::response::Response> {
+    token_environments: Option<&std::collections::BTreeSet<Uuid>>,
+) -> Result<(sqlx::Transaction<'p, sqlx::Postgres>, Vec<Uuid>), axum::response::Response> {
     let tx = begin_receiver_read_scope(pool).await?;
-    lock_receiver_read_scope_in_tx(tx, user_id, role, target).await
+    lock_receiver_read_scope_in_tx(tx, user_id, role, target, token_environments).await
 }
 
 // Establish isolation before any lock query creates the shared snapshot.
@@ -533,6 +545,7 @@ async fn lock_evidence_read_scope(
         user_id,
         crate::auth::models::Role::Viewer,
         Some(system_id),
+        None,
     )
     .await
 }
@@ -544,6 +557,7 @@ async fn lock_receiver_read_scope_in_tx<'a>(
     user_id: Uuid,
     role: crate::auth::models::Role,
     target: Option<Uuid>,
+    token_environments: Option<&std::collections::BTreeSet<Uuid>>,
 ) -> Result<(sqlx::Transaction<'a, sqlx::Postgres>, Vec<Uuid>), axum::response::Response> {
     let environment = if let Some(system_id) = target {
         let row: Option<(Option<Uuid>,)> =
@@ -559,14 +573,17 @@ async fn lock_receiver_read_scope_in_tx<'a>(
     // CONCURRENCY: FOR SHARE blocks membership deletion and reassignment, and
     // blocks system moves/deletion (FOR KEY SHARE would permit environment
     // updates). Keep these locks while this transaction assembles the body.
-    let environments: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT environment_id FROM user_environment_memberships
-         WHERE user_id=$1 ORDER BY environment_id FOR SHARE",
-    )
-    .bind(user_id)
-    .fetch_all(&mut *tx)
-    .await
-    .map_err(|_| internal_error("Failed to lock environment memberships"))?;
+    let environments: Vec<Uuid> = match token_environments {
+        Some(ids) => ids.iter().copied().collect(),
+        None => sqlx::query_scalar(
+            "SELECT environment_id FROM user_environment_memberships
+             WHERE user_id=$1 ORDER BY environment_id FOR SHARE",
+        )
+        .bind(user_id)
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|_| internal_error("Failed to lock environment memberships"))?,
+    };
     let system_ids = if let Some(environment) = environment {
         if !role.can_access_system_environment(environment, &environments.iter().copied().collect())
         {
@@ -623,6 +640,7 @@ pub async fn get_system_compliance_bundles(
             user_id,
             crate::auth::models::Role::Viewer,
             Some(system_id),
+            None,
         )
         .await
         {

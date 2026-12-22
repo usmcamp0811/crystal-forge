@@ -446,6 +446,7 @@ SQL
       admin_source_grants \
       agent_access_migration_order \
       already_current_deployment \
+      api_token_rest \
       assignment_semantics \
       compliance_assignment_zombie_repair \
       composite_policy \

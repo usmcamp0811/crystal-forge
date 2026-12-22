@@ -1,7 +1,7 @@
 ---
 type: Security Model
 title: Owner access token service
-description: Describes the M1 owner access-token lifecycle, hash-only storage, per-owner serialization, limits, audit events, server-side validation, and the parts that remain unimplemented.
+description: Describes the M1 owner access-token lifecycle, the mcp and api audiences and their scope catalogs, hash-only storage, per-owner serialization, limits, audit events, server-side validation, and the parts that remain unimplemented.
 tags:
   - crystal-forge
   - authorization
@@ -20,6 +20,9 @@ sources:
   - id: planning-scope
     resource: "Crystal Forge repository file packages/default/crates/cf-server/migrations/0346_configuration_cve_poam_planning.sql at commit 459f0489"
     title: Scope allowlist with poams:create
+  - id: api-audience
+    resource: "Crystal Forge repository file packages/default/crates/cf-server/migrations/0349_api_access_token_audience.sql at commit 4af1396a"
+    title: api audience and systems:read scope (TASK-534.10.1 branch)
 ---
 
 # Owner access token service
@@ -36,12 +39,19 @@ the M0 boundary described in
 This concept describes implemented code. It does not describe verified
 behavior: farm results for the exact head are recorded in the task, not here.
 
-TASK-534.4 adds the only consumer: the opt-in [MCP server](mcp-server.md) at
-`POST /mcp`. It admits tokens through `validate_presented_token` and writes
-`last_used_at` at most once per 5 minutes per token. While `mcp_enable` is
-`false`, nothing accepts a `cfat_` credential and the policy endpoint reports
-`mcp.enabled = false`; when it is `true`, the policy reports
-`mcp.enabled = true` and `mcp.url` from `mcp_public_url`.
+A token has exactly one audience, and each consumer admits only its own:
+
+| Audience | Consumer | Scopes |
+| --- | --- | --- |
+| `mcp` | The opt-in [MCP server](mcp-server.md) at `POST /mcp` (TASK-534.4). | Every scope in the catalog except `systems:read`. |
+| `api` | The REST GET allow-list (TASK-534.10.1); see [REST API access with api access tokens](api-token-rest-access.md). | `cves:read`, `poams:read`, `systems:read`. |
+
+Both consumers admit tokens through `validate_presented_token`, compare the
+audience before they read anything, and write `last_used_at` at most once per
+5 minutes per token. While `mcp_enable` is `false`, `/mcp` accepts no
+credential and the policy endpoint reports `mcp.enabled = false`; when it is
+`true`, the policy reports `mcp.enabled = true` and `mcp.url` from
+`mcp_public_url`. REST admission does not depend on `mcp_enable`.
 
 Not implemented in this slice:
 
@@ -137,30 +147,41 @@ because name uniqueness follows revocation and not expiry.
 ## Scope catalog
 
 The service catalog (`SCOPES` in the service) decides which scopes an owner can
-select. The `api_access_token_scopes.scope` CHECK constraint repeats the
-fourteen names at the database boundary. Migration
+select and for which audience. The `api_access_token_scopes.scope` CHECK
+constraint repeats the fifteen names at the database boundary, and the
+`api_access_tokens.audience` CHECK admits `mcp` and `api`. Migration
 `0343_compliance_token_scopes.sql` replaced the constraint of migration 0336
 to add the six compliance scopes. Migration
 `0346_configuration_cve_poam_planning.sql` replaced it again to add
 `poams:create` (TASK-534.9); 0343 always applies first, so the 0346 list keeps
-all thirteen earlier names.
+all thirteen earlier names. Migration `0348` reasserts the fourteen names for
+databases that applied 0343 and 0346 in either order. Migration
+`0349_api_access_token_audience.sql` (TASK-534.10.1) adds `systems:read` and
+the `api` audience; it has the highest version, so it leaves the final
+constraints in every order.
 
-| Scope | Label | Role | Released | Preselected |
-| --- | --- | --- | --- | --- |
-| `cves:read` | Read CVEs and systems | Viewer | Yes | Yes |
-| `poams:read` | Read POA&Ms | Viewer | Yes | Yes |
-| `provenance:read` | Read authorized provenance | Viewer | Yes | Yes |
-| `scans:request` | Request CVE scans | Operator | Yes | No |
-| `poams:create` | Create CVE POA&Ms | Operator | Yes | No |
-| `poams:write` | Update POA&M progress | Operator | Yes | No |
-| `poams:verify` | Verify POA&M evidence | Operator | Yes | No |
-| `poams:close` | Close POA&Ms | Operator | No | No |
-| `policies:read` | Read security policies | Viewer | Yes | No |
-| `policies:draft` | Draft security policies | Admin | Yes (TASK-534.7) | No |
-| `policies:import` | Import security policies | Admin | Yes (TASK-534.7) | No |
-| `bundles:read` | Read compliance bundles | Viewer | Yes | No |
-| `bundles:draft` | Draft compliance bundles | Admin | Yes (TASK-534.8) | No |
-| `compliance:preview` | Preview compliance impact | Viewer | Yes (TASK-534.7) | No |
+Create rejects a scope outside the requested audience with the field message
+"scopes must be available for the audience". The policy lists the `mcp`
+catalog in `scopes` (fourteen entries, unchanged for deployed Web UI builds)
+and the `api` catalog in `api_scopes`.
+
+| Scope | Label | Role | Released | Preselected | Audiences |
+| --- | --- | --- | --- | --- | --- |
+| `cves:read` | Read CVEs and systems | Viewer | Yes | Yes | `mcp`, `api` |
+| `poams:read` | Read POA&Ms | Viewer | Yes | Yes | `mcp`, `api` |
+| `systems:read` | Read systems | Viewer | Yes (TASK-534.10.1) | Yes | `api` |
+| `provenance:read` | Read authorized provenance | Viewer | Yes | Yes | `mcp` |
+| `scans:request` | Request CVE scans | Operator | Yes | No | `mcp` |
+| `poams:create` | Create CVE POA&Ms | Operator | Yes | No | `mcp` |
+| `poams:write` | Update POA&M progress | Operator | Yes | No | `mcp` |
+| `poams:verify` | Verify POA&M evidence | Operator | Yes | No | `mcp` |
+| `poams:close` | Close POA&Ms | Operator | No | No | `mcp` |
+| `policies:read` | Read security policies | Viewer | Yes | No | `mcp` |
+| `policies:draft` | Draft security policies | Admin | Yes (TASK-534.7) | No | `mcp` |
+| `policies:import` | Import security policies | Admin | Yes (TASK-534.7) | No | `mcp` |
+| `bundles:read` | Read compliance bundles | Viewer | Yes | No | `mcp` |
+| `bundles:draft` | Draft compliance bundles | Admin | Yes (TASK-534.8) | No | `mcp` |
+| `compliance:preview` | Preview compliance impact | Viewer | Yes (TASK-534.7) | No | `mcp` |
 
 Every compliance scope is released. The MCP tools of each scope are listed in
 the [authorization matrix](mcp-server.md#authorization-matrix); the bundle
@@ -243,8 +264,11 @@ environment ids and expiry. The Admin Audit Log lists these events.
 
 ## Validation for bearer admission
 
-`validate_presented_token` is the server function that the MCP endpoint calls
-on every request. It
+`validate_presented_token` is the server function that the MCP endpoint and
+the REST admission (`auth::api_token::admission`) call on every request. It
+does not check the audience: the returned grant carries it
+(`RestrictedGrant::audience`), and each caller rejects every audience except
+its own with its normal 401. It
 takes the access-token settings. When `access_tokens_enable` is false it rejects
 every token before any database access. Otherwise it parses the bounded token
 format, finds the row by public id, compares the hash in constant time, and

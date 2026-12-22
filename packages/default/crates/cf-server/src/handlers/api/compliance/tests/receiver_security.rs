@@ -605,6 +605,7 @@ async fn system_read(
             State(state),
             State(pool.clone()),
             headers.clone(),
+            None,
             Path(host),
         )
         .await
@@ -867,6 +868,7 @@ async fn single_receiver_guard_blocks_revocation_and_move_until_materialized(poo
         f.users[0],
         crate::auth::models::Role::Viewer,
         Some(f.hosts[0]),
+        None,
     )
     .await
     .unwrap();
@@ -942,10 +944,15 @@ async fn bundle_receiver_guard_bounds_candidates_and_blocks_scope_writes(pool: P
     )
     .await
     .unwrap();
-    let (mut guard, ids) =
-        lock_receiver_read_scope(&pool, f.users[0], crate::auth::models::Role::Viewer, None)
-            .await
-            .unwrap();
+    let (mut guard, ids) = lock_receiver_read_scope(
+        &pool,
+        f.users[0],
+        crate::auth::models::Role::Viewer,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
     assert_eq!(ids, vec![f.hosts[0]]);
     let guard_pid: i32 = sqlx::query_scalar("SELECT pg_backend_pid()")
         .fetch_one(&mut *guard)

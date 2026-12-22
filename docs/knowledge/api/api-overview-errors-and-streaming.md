@@ -58,7 +58,7 @@ The port is deployment configuration. The NixOS module option `services.crystal-
 
 - **Headers:** `Content-Type: application/json`.
 - **Body:** JSON for `POST`, `PUT`, and `PATCH` requests.
-- **Authentication:** The `__Host-cf-session` cookie. See [Session cookies and CSRF](../security/session-cookies-and-csrf.md).
+- **Authentication:** The `__Host-cf-session` cookie. See [Session cookies and CSRF](../security/session-cookies-and-csrf.md). Integrations read an allow-list of CVE and system GET routes with an `api` access token instead; see [REST API access with api access tokens](../security/api-token-rest-access.md) and the OpenAPI file `packages/default/crates/cf-server/openapi/api-token-rest.json`.
 - **CSRF:** The Web UI sends the `x-csrf-token` header on requests that change state. Its value must equal the `__Host-cf-csrf` cookie. A handler enforces this check only when it calls `require_csrf`, and a mismatch returns HTTP 403 with `csrf_validation_failed`. No global layer applies the check, and the role guard extractors do not apply it. Do not assume that a mutating route rejects a request without the header.
 
 ### Response format

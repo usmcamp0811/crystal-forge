@@ -11,6 +11,13 @@ use std::collections::BTreeSet;
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
+/// Audience of a token that authenticates only `POST /mcp`.
+pub const MCP_AUDIENCE: &str = "mcp";
+
+/// Audience of a token that authenticates only the allow-listed REST GET
+/// routes in [`crate::auth::api_token::API_TOKEN_ROUTES`] (TASK-534.10.1).
+pub const API_AUDIENCE: &str = "api";
+
 /// Identifies the credential channel without an implicit browser fallback.
 #[derive(Debug, Clone)]
 pub enum CredentialIdentity {
@@ -61,6 +68,14 @@ impl RestrictedGrant {
         self.token_id
     }
 
+    /// Returns the stored audience ([`MCP_AUDIENCE`] or [`API_AUDIENCE`]).
+    ///
+    /// Each endpoint admits exactly one audience and compares this value
+    /// before it reads anything.
+    pub fn audience(&self) -> Option<&str> {
+        self.audience.as_deref()
+    }
+
     /// Reports whether the grant contains every scope in `required`.
     ///
     /// This checks scope names only, for example to filter an MCP tool list.
@@ -78,16 +93,19 @@ impl CredentialIdentity {
         matches!(self, Self::BrowserSession)
     }
 
-    /// Intersects current owner environments with an unexpired MCP read grant.
+    /// Intersects current owner environments with an unexpired read grant.
     ///
-    /// `required_scopes` is the exact set needed by the returned representation;
-    /// every entry is required. Admin bypass applies only to owner memberships,
-    /// never to credential environments. Browser behavior is unchanged.
+    /// `audience` is the only audience that the calling endpoint admits
+    /// ([`MCP_AUDIENCE`] or [`API_AUDIENCE`]). `required_scopes` is the exact
+    /// set needed by the returned representation; every entry is required.
+    /// Admin bypass applies only to owner memberships, never to credential
+    /// environments. Browser behavior is unchanged.
     /// Returns `None` for a missing/wrong audience, expiry (including equality),
     /// or missing scope. The caller must separately validate the active owner,
     /// current roles, resource visibility, and credential admission/revocation.
     pub fn reading_environments(
         &self,
+        audience: &str,
         owner_is_admin: bool,
         owner_environments: Vec<Uuid>,
         required_scopes: &[&str],
@@ -96,7 +114,7 @@ impl CredentialIdentity {
         match self {
             Self::BrowserSession => Some(owner_environments),
             Self::Restricted(grant) => {
-                if grant.audience.as_deref() != Some("mcp")
+                if grant.audience.as_deref() != Some(audience)
                     || now >= grant.expires_at
                     || required_scopes
                         .iter()
@@ -135,23 +153,23 @@ mod tests {
         ));
         let scopes = &["cves:read", "poams:read"];
         assert_eq!(
-            grant.reading_environments(false, vec![staging, production], scopes, now),
+            grant.reading_environments(MCP_AUDIENCE, false, vec![staging, production], scopes, now),
             Some(vec![staging])
         );
         assert_eq!(
-            grant.reading_environments(true, vec![], scopes, now),
+            grant.reading_environments(MCP_AUDIENCE, true, vec![], scopes, now),
             Some(vec![staging])
         );
         assert_eq!(
-            grant.reading_environments(false, vec![production], scopes, now),
+            grant.reading_environments(MCP_AUDIENCE, false, vec![production], scopes, now),
             Some(vec![])
         );
         assert_eq!(
-            grant.reading_environments(false, vec![], scopes, now),
+            grant.reading_environments(MCP_AUDIENCE, false, vec![], scopes, now),
             Some(vec![])
         );
         assert_eq!(
-            grant.reading_environments(true, vec![], &["provenance:read"], now),
+            grant.reading_environments(MCP_AUDIENCE, true, vec![], &["provenance:read"], now),
             None
         );
     }
@@ -168,6 +186,11 @@ mod tests {
             ),
             (
                 Some("cli"),
+                vec!["cves:read", "poams:read"],
+                now + chrono::Duration::hours(1),
+            ),
+            (
+                Some(API_AUDIENCE),
                 vec!["cves:read", "poams:read"],
                 now + chrono::Duration::hours(1),
             ),
@@ -196,7 +219,13 @@ mod tests {
                 expiry,
             ));
             assert_eq!(
-                credential.reading_environments(true, vec![], &["cves:read", "poams:read"], now),
+                credential.reading_environments(
+                    MCP_AUDIENCE,
+                    true,
+                    vec![],
+                    &["cves:read", "poams:read"],
+                    now
+                ),
                 None
             );
         }
@@ -208,8 +237,45 @@ mod tests {
             now + chrono::Duration::hours(1),
         ));
         assert_eq!(
-            empty.reading_environments(true, vec![environment], &["cves:read", "poams:read"], now),
+            empty.reading_environments(
+                MCP_AUDIENCE,
+                true,
+                vec![environment],
+                &["cves:read", "poams:read"],
+                now
+            ),
             Some(vec![])
+        );
+    }
+
+    #[test]
+    fn each_endpoint_admits_only_its_own_audience() {
+        let now = Utc::now();
+        let environment = Uuid::new_v4();
+        let grant = |audience: &str| {
+            RestrictedGrant::new(
+                Uuid::new_v4(),
+                Some(audience.to_owned()),
+                ["cves:read".into(), "systems:read".into()].into(),
+                [environment].into(),
+                now + chrono::Duration::hours(1),
+            )
+        };
+        let api_grant = grant(API_AUDIENCE);
+        assert_eq!(api_grant.audience(), Some(API_AUDIENCE));
+        let api = CredentialIdentity::Restricted(api_grant);
+        let mcp = CredentialIdentity::Restricted(grant(MCP_AUDIENCE));
+        assert_eq!(
+            api.reading_environments(API_AUDIENCE, true, vec![], &["systems:read"], now),
+            Some(vec![environment])
+        );
+        assert_eq!(
+            api.reading_environments(MCP_AUDIENCE, true, vec![], &["cves:read"], now),
+            None
+        );
+        assert_eq!(
+            mcp.reading_environments(API_AUDIENCE, true, vec![], &["cves:read"], now),
+            None
         );
     }
 }

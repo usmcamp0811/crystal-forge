@@ -39,7 +39,7 @@ use crate::api::models::{
 use crate::auth::access_token::{
     TokenSecret, generate_access_token, hash_access_token, hashes_equal, parse_access_token,
 };
-use crate::auth::authorization::RestrictedGrant;
+use crate::auth::authorization::{API_AUDIENCE, MCP_AUDIENCE, RestrictedGrant};
 use crate::config::ServerConfig;
 use crate::queries::access_tokens as store;
 use crate::queries::access_tokens::OwnerAccess;
@@ -192,7 +192,20 @@ struct ScopeSpec {
     /// use it. See [`scope_requires_admin`].
     requires_admin: bool,
     released: bool,
+    /// Audiences whose tokens may hold the scope. A scope outside this list is
+    /// rejected at issue as an unknown scope for that audience.
+    audiences: &'static [&'static str],
 }
+
+/// Scopes for MCP-only consumers.
+const MCP_ONLY: &[&str] = &[MCP_AUDIENCE];
+/// Scopes for REST-only consumers.
+const API_ONLY: &[&str] = &[API_AUDIENCE];
+/// Scopes that both consumers read.
+const MCP_AND_API: &[&str] = &[MCP_AUDIENCE, API_AUDIENCE];
+
+/// Audiences that [`create`] accepts.
+const AUDIENCES: [&str; 2] = [MCP_AUDIENCE, API_AUDIENCE];
 
 /// Scope catalog, specification section 7. `released` is false for scopes that
 /// no consumer supports yet; they stay unselectable until a later milestone.
@@ -211,7 +224,13 @@ struct ScopeSpec {
 ///
 /// `poams:create` (TASK-534.9) is a released write scope for Operator and
 /// Admin owners; it is not Admin-only.
-const SCOPES: [ScopeSpec; 14] = [
+///
+/// Audiences (TASK-534.10.1): an `api` token may hold only `cves:read`,
+/// `poams:read` and `systems:read`, the read scopes of the REST allow-list in
+/// [`crate::auth::api_token::API_TOKEN_ROUTES`]. `systems:read` is `api`-only,
+/// so MCP tools and existing `mcp` tokens keep using `cves:read` for systems.
+/// Every other scope is `mcp`-only.
+const SCOPES: [ScopeSpec; 15] = [
     ScopeSpec {
         scope: "cves:read",
         label: "Read CVEs and systems",
@@ -219,6 +238,7 @@ const SCOPES: [ScopeSpec; 14] = [
         requires_operator: false,
         requires_admin: false,
         released: true,
+        audiences: MCP_AND_API,
     },
     ScopeSpec {
         scope: "poams:read",
@@ -227,6 +247,16 @@ const SCOPES: [ScopeSpec; 14] = [
         requires_operator: false,
         requires_admin: false,
         released: true,
+        audiences: MCP_AND_API,
+    },
+    ScopeSpec {
+        scope: "systems:read",
+        label: "Read systems",
+        default_selected: true,
+        requires_operator: false,
+        requires_admin: false,
+        released: true,
+        audiences: API_ONLY,
     },
     ScopeSpec {
         scope: "provenance:read",
@@ -235,6 +265,7 @@ const SCOPES: [ScopeSpec; 14] = [
         requires_operator: false,
         requires_admin: false,
         released: true,
+        audiences: MCP_ONLY,
     },
     ScopeSpec {
         scope: "scans:request",
@@ -243,6 +274,7 @@ const SCOPES: [ScopeSpec; 14] = [
         requires_operator: true,
         requires_admin: false,
         released: true,
+        audiences: MCP_ONLY,
     },
     ScopeSpec {
         scope: "poams:create",
@@ -251,6 +283,7 @@ const SCOPES: [ScopeSpec; 14] = [
         requires_operator: true,
         requires_admin: false,
         released: true,
+        audiences: MCP_ONLY,
     },
     ScopeSpec {
         scope: "poams:write",
@@ -259,6 +292,7 @@ const SCOPES: [ScopeSpec; 14] = [
         requires_operator: true,
         requires_admin: false,
         released: true,
+        audiences: MCP_ONLY,
     },
     ScopeSpec {
         scope: "poams:verify",
@@ -267,6 +301,7 @@ const SCOPES: [ScopeSpec; 14] = [
         requires_operator: true,
         requires_admin: false,
         released: true,
+        audiences: MCP_ONLY,
     },
     ScopeSpec {
         scope: "poams:close",
@@ -275,6 +310,7 @@ const SCOPES: [ScopeSpec; 14] = [
         requires_operator: true,
         requires_admin: false,
         released: false,
+        audiences: MCP_ONLY,
     },
     ScopeSpec {
         scope: "policies:read",
@@ -283,6 +319,7 @@ const SCOPES: [ScopeSpec; 14] = [
         requires_operator: false,
         requires_admin: false,
         released: true,
+        audiences: MCP_ONLY,
     },
     ScopeSpec {
         scope: "policies:draft",
@@ -291,6 +328,7 @@ const SCOPES: [ScopeSpec; 14] = [
         requires_operator: false,
         requires_admin: true,
         released: true,
+        audiences: MCP_ONLY,
     },
     ScopeSpec {
         scope: "policies:import",
@@ -299,6 +337,7 @@ const SCOPES: [ScopeSpec; 14] = [
         requires_operator: false,
         requires_admin: true,
         released: true,
+        audiences: MCP_ONLY,
     },
     ScopeSpec {
         scope: "bundles:read",
@@ -307,6 +346,7 @@ const SCOPES: [ScopeSpec; 14] = [
         requires_operator: false,
         requires_admin: false,
         released: true,
+        audiences: MCP_ONLY,
     },
     ScopeSpec {
         scope: "bundles:draft",
@@ -315,6 +355,7 @@ const SCOPES: [ScopeSpec; 14] = [
         requires_operator: false,
         requires_admin: true,
         released: true,
+        audiences: MCP_ONLY,
     },
     ScopeSpec {
         scope: "compliance:preview",
@@ -323,11 +364,39 @@ const SCOPES: [ScopeSpec; 14] = [
         requires_operator: false,
         requires_admin: false,
         released: true,
+        audiences: MCP_ONLY,
     },
 ];
 
 fn scope_spec(scope: &str) -> Option<&'static ScopeSpec> {
     SCOPES.iter().find(|spec| spec.scope == scope)
+}
+
+/// Returns the catalog entry of `scope` when a token of `audience` may hold it.
+fn scope_spec_for(audience: &str, scope: &str) -> Option<&'static ScopeSpec> {
+    scope_spec(scope).filter(|spec| spec.audiences.contains(&audience))
+}
+
+/// Lists the scopes of one audience with their availability for the owner.
+fn policy_scopes(
+    audience: &str,
+    can_operate: bool,
+    is_admin: bool,
+) -> Vec<AccessTokenPolicyScopeDto> {
+    SCOPES
+        .iter()
+        .filter(|spec| spec.audiences.contains(&audience))
+        .map(|spec| {
+            let reason = unavailable_reason(spec, can_operate, is_admin);
+            AccessTokenPolicyScopeDto {
+                scope: spec.scope.to_owned(),
+                label: spec.label.to_owned(),
+                available: reason.is_none(),
+                default_selected: spec.default_selected && reason.is_none(),
+                unavailable_reason: reason.map(str::to_owned),
+            }
+        })
+        .collect()
 }
 
 /// Reports whether a scope is usable only while the token owner holds Admin.
@@ -489,19 +558,10 @@ pub async fn policy(
             },
         )
         .collect();
-    let scopes = SCOPES
-        .iter()
-        .map(|spec| {
-            let reason = unavailable_reason(spec, can_operate, access.is_admin());
-            AccessTokenPolicyScopeDto {
-                scope: spec.scope.to_owned(),
-                label: spec.label.to_owned(),
-                available: reason.is_none(),
-                default_selected: spec.default_selected && reason.is_none(),
-                unavailable_reason: reason.map(str::to_owned),
-            }
-        })
-        .collect();
+    // COMPATIBILITY: `scopes` stays the `mcp` catalog that deployed Web UI
+    // builds render; `api_scopes` is the REST catalog (TASK-534.10.1).
+    let scopes = policy_scopes(MCP_AUDIENCE, can_operate, access.is_admin());
+    let api_scopes = policy_scopes(API_AUDIENCE, can_operate, access.is_admin());
     // The same identity rows decide `oidc_owned` and `create_blocked`, so one
     // lookup serves both, including when tokens are disabled.
     let identities = store::owner_identities(pool, owner).await?;
@@ -532,7 +592,7 @@ pub async fn policy(
                 .clone()
                 .filter(|_| settings.mcp_enabled),
         },
-        audience: "mcp".to_owned(),
+        audience: MCP_AUDIENCE.to_owned(),
         default_lifetime_days: settings.default_lifetime_days,
         max_lifetime_days: settings.max_lifetime_days,
         lifetime_options_days: lifetime_options(
@@ -542,6 +602,7 @@ pub async fn policy(
         max_active_tokens: MAX_ACTIVE_TOKENS as u32,
         environments,
         scopes,
+        api_scopes,
         create_blocked,
         oidc_owned,
         entitlement_max_age_hours,
@@ -550,6 +611,8 @@ pub async fn policy(
 
 struct IssueRequest {
     name: String,
+    /// [`MCP_AUDIENCE`] or [`API_AUDIENCE`].
+    audience: &'static str,
     lifetime_days: u32,
     environment_ids: Vec<Uuid>,
     scopes: Vec<String>,
@@ -585,11 +648,19 @@ fn validate_shape(
         Some(name) => name.to_owned(),
     };
 
-    match request.audience.as_deref() {
-        Some("mcp") => {}
-        None => fail("audience", "audience is required"),
-        Some(_) => fail("audience", "audience must be \"mcp\""),
-    }
+    let audience = match request.audience.as_deref() {
+        Some(value) => match AUDIENCES.iter().find(|known| **known == value) {
+            Some(known) => Some(*known),
+            None => {
+                fail("audience", "audience must be \"mcp\" or \"api\"");
+                None
+            }
+        },
+        None => {
+            fail("audience", "audience is required");
+            None
+        }
+    };
 
     let lifetime_days = match request.expires_in_days {
         None => {
@@ -649,6 +720,9 @@ fn validate_shape(
                     problems.insert("scopes must not repeat");
                 } else if scope_spec(scope).is_none() {
                     problems.insert("scopes must be known scope names");
+                } else if audience.is_some_and(|audience| scope_spec_for(audience, scope).is_none())
+                {
+                    problems.insert("scopes must be available for the audience");
                 } else {
                     scopes.push(scope.clone());
                 }
@@ -662,16 +736,18 @@ fn validate_shape(
         }
     }
 
-    if fields.is_empty() {
-        Ok(IssueRequest {
+    // A missing or unknown audience already added a field message, so `None`
+    // never reaches the issue request.
+    match (fields.is_empty(), audience) {
+        (true, Some(audience)) => Ok(IssueRequest {
             name,
+            audience,
             lifetime_days,
             environment_ids,
             scopes,
             confirm_production_write: request.confirm_production_write == Some(true),
-        })
-    } else {
-        Err(fields)
+        }),
+        _ => Err(fields),
     }
 }
 
@@ -907,6 +983,7 @@ pub async fn create(
         id,
         owner,
         &issue.name,
+        issue.audience,
         &generated.hash,
         &generated.display_hint,
         f64::from(issue.lifetime_days) * 86_400.0,
@@ -1008,6 +1085,7 @@ pub async fn rotate(
         id,
         owner,
         &old.name,
+        &old.audience,
         &generated.hash,
         &generated.display_hint,
         lifetime_seconds,
@@ -1435,10 +1513,22 @@ mod tests {
         assert!(field(&req, "name").is_some());
         req.name = Some("ok".into());
 
-        for audience in [None, Some("cli".into()), Some("MCP".into())] {
+        for audience in [
+            None,
+            Some("cli".into()),
+            Some("MCP".into()),
+            Some("API".into()),
+        ] {
             req.audience = audience;
             assert!(field(&req, "audience").is_some());
         }
+        req.audience = Some("api".into());
+        assert_eq!(
+            validate_shape(&req, &settings())
+                .map(|issue| issue.audience)
+                .ok(),
+            Some("api")
+        );
         req.audience = Some("mcp".into());
 
         for days in [None, Some(0), Some(-1), Some(91), Some(i64::MAX)] {
@@ -1551,7 +1641,39 @@ mod tests {
         assert!(!is_write_scope("compliance:preview"));
         assert!(is_write_scope("policies:draft"));
         assert!(scope_spec("admin").is_none());
-        assert_eq!(SCOPES.len(), 14);
+        assert_eq!(SCOPES.len(), 15);
+    }
+
+    #[test]
+    fn each_audience_accepts_only_its_own_scopes() {
+        let api_scopes: Vec<&str> = SCOPES
+            .iter()
+            .filter(|spec| spec.audiences.contains(&API_AUDIENCE))
+            .map(|spec| spec.scope)
+            .collect();
+        assert_eq!(api_scopes, ["cves:read", "poams:read", "systems:read"]);
+        assert!(api_scopes.iter().all(|scope| !is_write_scope(scope)));
+        assert!(scope_spec_for(MCP_AUDIENCE, "systems:read").is_none());
+        assert_eq!(policy_scopes(MCP_AUDIENCE, true, true).len(), 14);
+
+        let mut req = request();
+        req.audience = Some("api".into());
+        req.scopes = Some(vec!["cves:read".into(), "systems:read".into()]);
+        assert!(validate_shape(&req, &settings()).is_ok());
+        for scope in ["provenance:read", "scans:request", "policies:read"] {
+            req.scopes = Some(vec![scope.into()]);
+            assert_eq!(
+                field(&req, "scopes").as_deref(),
+                Some("scopes must be available for the audience"),
+                "{scope}"
+            );
+        }
+        req.audience = Some("mcp".into());
+        req.scopes = Some(vec!["systems:read".into()]);
+        assert_eq!(
+            field(&req, "scopes").as_deref(),
+            Some("scopes must be available for the audience")
+        );
     }
 
     #[test]

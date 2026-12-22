@@ -460,7 +460,13 @@ async fn current_restricted_mutating_actor_tx(
     // only the membership side, never the grant side.
     let granted = request_actor
         .credential
-        .reading_environments(owner_is_admin, memberships, &[scope], Utc::now())
+        .reading_environments(
+            crate::auth::authorization::MCP_AUDIENCE,
+            owner_is_admin,
+            memberships,
+            &[scope],
+            Utc::now(),
+        )
         .ok_or(PoamError::Forbidden)?;
     // SECURITY: A deactivated environment grants nothing. NULL `is_active` is
     // treated as inactive, as in `restricted_detail`. The caller locked every
@@ -533,7 +539,13 @@ async fn lock_restricted_scope_environments_tx(
     }
     let granted = request_actor
         .credential
-        .reading_environments(true, Vec::new(), &[scope], Utc::now())
+        .reading_environments(
+            crate::auth::authorization::MCP_AUDIENCE,
+            true,
+            Vec::new(),
+            &[scope],
+            Utc::now(),
+        )
         .unwrap_or_default();
     sqlx::query("SELECT id FROM environments WHERE id=ANY($1) ORDER BY id FOR SHARE")
         .bind(&granted)
@@ -661,7 +673,13 @@ async fn current_reading_actor_for_scopes_tx(
     .await?;
     let environment_ids = request_actor
         .credential
-        .reading_environments(is_admin, environment_ids, required_scopes, Utc::now())
+        .reading_environments(
+            crate::auth::authorization::MCP_AUDIENCE,
+            is_admin,
+            environment_ids,
+            required_scopes,
+            Utc::now(),
+        )
         .ok_or(PoamError::Forbidden)?;
     let browser = request_actor.credential.is_browser_session();
     Ok(PoamActor {

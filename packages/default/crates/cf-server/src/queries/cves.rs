@@ -75,11 +75,19 @@ pub enum CveReadScope {
 impl CveReadScope {
     /// Resolves the current dashboard scope for an authenticated user.
     ///
+    /// An `api` access token resolves to exactly its effective environments,
+    /// which admission already intersected with the owner's current state.
+    ///
     /// # Errors
     ///
     /// Returns a database error when current environment memberships cannot be
     /// loaded for a non-Admin user.
     pub async fn for_user(pool: &PgPool, user: &AuthenticatedUser) -> Result<Self> {
+        if let Some(environment_ids) = &user.token_environment_ids {
+            return Ok(Self::Environments(
+                environment_ids.iter().copied().collect(),
+            ));
+        }
         if user.is_admin() {
             return Ok(Self::All);
         }

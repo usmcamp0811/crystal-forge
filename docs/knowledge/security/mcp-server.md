@@ -233,6 +233,10 @@ Only `Authorization: Bearer <token>` authenticates. The scheme matches in any
 letter case. Exactly one `Authorization` header is allowed. Browser session
 cookies and URL query parameters such as `?token=` never authenticate.
 
+A token must have audience `mcp`. An `api` audience token, which authenticates
+only the [REST GET allow-list](api-token-rest-access.md), is an
+authentication failure here.
+
 Every authentication failure gets the same response: HTTP 401,
 `WWW-Authenticate: Bearer realm="crystal-forge-mcp"` and the body
 `{"jsonrpc":"2.0","id":null,"error":{"code":-32001,"message":"Unauthorized"}}`.

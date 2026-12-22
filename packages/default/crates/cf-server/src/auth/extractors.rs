@@ -3,6 +3,8 @@
 //! This module provides type-safe authorization enforcement through Axum's extractor pattern.
 //! Extractors validate session cookies, load user roles, and enforce permission requirements.
 
+use std::collections::BTreeSet;
+
 use axum::{
     Json, async_trait,
     extract::{FromRef, FromRequestParts},
@@ -13,8 +15,10 @@ use serde_json::json;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::auth::api_token::ApiTokenActor;
 use crate::auth::session::{SESSION_COOKIE_NAME, extract_cookie, hash_token};
 use crate::config::ServerConfig;
+use crate::handlers::api::access_tokens::bearer_access_token_presented;
 use crate::models::auth_identity::AuthRole;
 use crate::queries::auth_identity::{
     find_active_session_by_token_hash, find_user_roles, touch_session_last_seen,
@@ -65,10 +69,30 @@ impl IntoResponse for AuthError {
 /// when you need to check roles conditionally, or use one of the role guard
 /// extractors (`RequireAuth`, `RequireOperator`, `RequireAdmin`) for declarative
 /// permission enforcement.
+///
+/// An admitted `api` access token ([`ApiTokenActor`]) also produces this
+/// value: `user_id` is the token owner, `roles` is only Viewer, and
+/// `token_environment_ids` holds the token's effective environments.
 #[derive(Debug, Clone)]
 pub struct AuthenticatedUser {
     pub user_id: Uuid,
     pub roles: Vec<AuthRole>,
+    /// `None` for a browser session. For an `api` token, the only
+    /// environments the caller may read; scope resolvers use this set instead
+    /// of `user_environment_memberships`. Empty means no environment.
+    pub token_environment_ids: Option<BTreeSet<Uuid>>,
+}
+
+impl From<&ApiTokenActor> for AuthenticatedUser {
+    /// SECURITY: A token caller is always a scoped Viewer, never Operator or
+    /// Admin, so no Admin bypass and no mutation guard can pass for it.
+    fn from(actor: &ApiTokenActor) -> Self {
+        Self {
+            user_id: actor.owner_user_id,
+            roles: vec![AuthRole::Viewer],
+            token_environment_ids: Some(actor.environment_ids.clone()),
+        }
+    }
 }
 
 impl AuthenticatedUser {
@@ -107,6 +131,16 @@ where
     type Rejection = AuthError;
 
     async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Self, Self::Rejection> {
+        // `api_token::admission` admitted a bearer token for this route.
+        if let Some(actor) = parts.extensions.get::<ApiTokenActor>() {
+            return Ok(AuthenticatedUser::from(actor));
+        }
+        // SECURITY: Without an admission, a `cfat_` credential authenticates
+        // nothing, even next to a valid session cookie.
+        if bearer_access_token_presented(&parts.headers) {
+            return Err(AuthError::Unauthorized);
+        }
+
         // Extract session cookie
         let session_token =
             extract_cookie(&parts.headers, SESSION_COOKIE_NAME).ok_or(AuthError::Unauthorized)?;
@@ -148,6 +182,7 @@ where
         Ok(AuthenticatedUser {
             user_id: session.user_id,
             roles,
+            token_environment_ids: None,
         })
     }
 }
@@ -271,6 +306,7 @@ mod tests {
         let admin_user = AuthenticatedUser {
             user_id: Uuid::new_v4(),
             roles: vec![AuthRole::Admin],
+            token_environment_ids: None,
         };
 
         assert!(admin_user.is_admin());
@@ -281,6 +317,7 @@ mod tests {
         let operator_user = AuthenticatedUser {
             user_id: Uuid::new_v4(),
             roles: vec![AuthRole::Operator],
+            token_environment_ids: None,
         };
 
         assert!(!operator_user.is_admin());
@@ -290,6 +327,7 @@ mod tests {
         let viewer_user = AuthenticatedUser {
             user_id: Uuid::new_v4(),
             roles: vec![AuthRole::Viewer],
+            token_environment_ids: None,
         };
 
         assert!(!viewer_user.is_admin());
@@ -303,6 +341,7 @@ mod tests {
         let multi_role_user = AuthenticatedUser {
             user_id: Uuid::new_v4(),
             roles: vec![AuthRole::Admin, AuthRole::Operator],
+            token_environment_ids: None,
         };
 
         assert!(multi_role_user.is_admin());
@@ -316,6 +355,7 @@ mod tests {
         let admin_user = AuthenticatedUser {
             user_id: Uuid::new_v4(),
             roles: vec![AuthRole::Admin],
+            token_environment_ids: None,
         };
 
         assert!(admin_user.is_operator_or_higher());
@@ -326,11 +366,26 @@ mod tests {
         let user = AuthenticatedUser {
             user_id: Uuid::new_v4(),
             roles: vec![],
+            token_environment_ids: None,
         };
 
         assert!(!user.has_any_role());
         assert!(!user.is_operator_or_higher());
         assert!(!user.is_admin());
+    }
+
+    #[test]
+    fn api_token_caller_is_a_scoped_viewer_without_admin_bypass() {
+        let environment = Uuid::new_v4();
+        let user = AuthenticatedUser::from(&ApiTokenActor {
+            token_id: Uuid::new_v4(),
+            owner_user_id: Uuid::new_v4(),
+            environment_ids: [environment].into(),
+        });
+        assert_eq!(user.roles, vec![AuthRole::Viewer]);
+        assert!(!user.is_admin());
+        assert!(!user.is_operator_or_higher());
+        assert_eq!(user.token_environment_ids, Some([environment].into()));
     }
 
     #[test]

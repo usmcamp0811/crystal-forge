@@ -96,6 +96,7 @@ async fn scoped_read<'a>(
     let credential = CredentialIdentity::Restricted(caller.grant.clone());
     let admitted = credential
         .reading_environments(
+            crate::auth::authorization::MCP_AUDIENCE,
             caller.owner_is_admin,
             caller.owner_environment_ids.clone(),
             SCOPES,
@@ -131,7 +132,13 @@ async fn scoped_read<'a>(
         return Err(forbidden());
     }
     let current = credential
-        .reading_environments(owner.is_admin(), owner.environment_ids, SCOPES, Utc::now())
+        .reading_environments(
+            crate::auth::authorization::MCP_AUDIENCE,
+            owner.is_admin(),
+            owner.environment_ids,
+            SCOPES,
+            Utc::now(),
+        )
         .ok_or_else(forbidden)?;
     let bounded: Vec<_> = current
         .into_iter()

@@ -1969,6 +1969,7 @@ async fn rotate_after_the_owner_lost_an_environment_conflicts_and_keeps_the_old_
         .await
         .expect("grant is still admitted");
     let readable = CredentialIdentity::Restricted(validated.grant).reading_environments(
+        crystal_forge::auth::authorization::MCP_AUDIENCE,
         validated.owner_is_admin,
         validated.owner_environment_ids,
         &["cves:read"],
@@ -2242,6 +2243,7 @@ async fn validate_presented_token_admits_a_good_token_and_reports_the_bounded_gr
     let both = ["cves:read", "poams:read"];
     assert_eq!(
         credential.reading_environments(
+            crystal_forge::auth::authorization::MCP_AUDIENCE,
             validated.owner_is_admin,
             validated.owner_environment_ids.clone(),
             &both,
@@ -2251,6 +2253,7 @@ async fn validate_presented_token_admits_a_good_token_and_reports_the_bounded_gr
     );
     assert_eq!(
         credential.reading_environments(
+            crystal_forge::auth::authorization::MCP_AUDIENCE,
             false,
             validated.owner_environment_ids.clone(),
             &["provenance:read"],
@@ -2260,7 +2263,13 @@ async fn validate_presented_token_admits_a_good_token_and_reports_the_bounded_gr
     );
     let after_expiry = Utc::now() + chrono::Duration::days(31);
     assert_eq!(
-        credential.reading_environments(false, vec![env_a], &both, after_expiry),
+        credential.reading_environments(
+            crystal_forge::auth::authorization::MCP_AUDIENCE,
+            false,
+            vec![env_a],
+            &both,
+            after_expiry
+        ),
         None
     );
     assert!(
@@ -2372,14 +2381,26 @@ async fn admin_owned_token_for_one_environment_cannot_read_another_environment(p
     // Admin bypass never widens the credential's environments.
     for owner_environments in [vec![], vec![env_b], vec![env_a, env_b]] {
         let readable = credential
-            .reading_environments(true, owner_environments, &scopes, Utc::now())
+            .reading_environments(
+                crystal_forge::auth::authorization::MCP_AUDIENCE,
+                true,
+                owner_environments,
+                &scopes,
+                Utc::now(),
+            )
             .expect("granted scopes are readable");
         assert_eq!(readable, vec![env_a]);
         assert!(!readable.contains(&env_b));
     }
     for missing in [["provenance:read"], ["poams:write"]] {
         assert_eq!(
-            credential.reading_environments(true, vec![env_a], &missing, Utc::now()),
+            credential.reading_environments(
+                crystal_forge::auth::authorization::MCP_AUDIENCE,
+                true,
+                vec![env_a],
+                &missing,
+                Utc::now()
+            ),
             None
         );
     }
@@ -2793,6 +2814,28 @@ async fn policy_reports_limits_selectable_environments_and_role_scopes(pool: PgP
     assert_eq!(body["max_active_tokens"], 20);
     assert!(body["create_blocked"].is_null());
     assert_eq!(body["scopes"].as_array().map(Vec::len), Some(14));
+    // TASK-534.10.1: the REST catalog lists only its three read scopes, all
+    // available and preselected for every role.
+    let api_scopes: Vec<(&str, bool, bool)> = body["api_scopes"]
+        .as_array()
+        .expect("api_scopes array")
+        .iter()
+        .map(|entry| {
+            (
+                entry["scope"].as_str().unwrap_or_default(),
+                entry["available"] == true,
+                entry["default_selected"] == true,
+            )
+        })
+        .collect();
+    assert_eq!(
+        api_scopes,
+        [
+            ("cves:read", true, true),
+            ("poams:read", true, true),
+            ("systems:read", true, true)
+        ]
+    );
 
     // Viewer: only assigned active environments and the read scopes.
     assert_eq!(policy_environment_ids(&viewer_policy), [env_a.to_string()]);

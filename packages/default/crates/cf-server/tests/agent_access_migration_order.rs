@@ -13,8 +13,9 @@ use sqlx::{PgPool, migrate::Migrate};
 static MIGRATOR: sqlx::migrate::Migrator = sqlx::migrate!("./migrations");
 
 /// Every scope that a release of CF-AGENT-ACCESS-001 defines.
-const ALL_SCOPES: [&str; 14] = [
+const ALL_SCOPES: [&str; 15] = [
     "cves:read",
+    "systems:read",
     "poams:read",
     "provenance:read",
     "scans:request",
@@ -77,6 +78,20 @@ async fn upgrade_and_assert_final_state(pool: &PgPool) {
     let check = scope_check(pool).await;
     for scope in ALL_SCOPES {
         assert!(check.contains(&format!("'{scope}'")), "{scope} in {check}");
+    }
+    // 0349 (TASK-534.10.1) admits the REST `api` audience next to `mcp`.
+    let audience_check: String = sqlx::query_scalar(
+        "SELECT pg_get_constraintdef(oid) FROM pg_constraint \
+         WHERE conname = 'api_access_tokens_audience_check'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    for audience in ["mcp", "api"] {
+        assert!(
+            audience_check.contains(&format!("'{audience}'")),
+            "{audience} in {audience_check}"
+        );
     }
     // The planning table (0346) and the statement-level bundle revision
     // triggers (0347) both exist after the upgrade.

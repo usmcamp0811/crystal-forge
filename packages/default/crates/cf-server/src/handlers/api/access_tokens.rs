@@ -165,7 +165,7 @@ fn service_error(err: AccessTokenError) -> Response {
 /// covers the `Bearer` scheme in any letter case and a credential that has no
 /// scheme. A value that is not visible ASCII also counts as presented, because
 /// the check cannot show that it holds no token. The caller answers 401.
-fn bearer_access_token_presented(headers: &HeaderMap) -> bool {
+pub(crate) fn bearer_access_token_presented(headers: &HeaderMap) -> bool {
     headers
         .get_all(header::AUTHORIZATION)
         .iter()

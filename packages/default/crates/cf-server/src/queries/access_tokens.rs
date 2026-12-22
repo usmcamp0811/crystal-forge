@@ -334,12 +334,15 @@ pub async fn name_in_use_tx(
 /// Returns database errors, including a unique violation (SQLSTATE `23505` on
 /// `api_access_tokens_owner_active_name_idx`) when a non-revoked token with the
 /// same owner and name exists. The error keeps its `sqlx::Error` source so the
-/// service can map it to a conflict.
+/// service can map it to a conflict. An `audience` other than `mcp` or `api`
+/// violates `api_access_tokens_audience_check`.
+#[allow(clippy::too_many_arguments)]
 pub async fn insert_token_tx(
     tx: &mut Transaction<'_, Postgres>,
     id: Uuid,
     user_id: Uuid,
     name: &str,
+    audience: &str,
     secret_hash: &[u8],
     display_hint: &str,
     lifetime_seconds: f64,
@@ -347,13 +350,14 @@ pub async fn insert_token_tx(
     Ok(sqlx::query_scalar::<_, DateTime<Utc>>(
         "INSERT INTO api_access_tokens
              (id, user_id, name, audience, secret_hash, display_hint, created_at, expires_at)
-         VALUES ($1, $2, $3, 'mcp', $4, $5, clock_timestamp(),
-                 clock_timestamp() + make_interval(secs => $6))
+         VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp(),
+                 clock_timestamp() + make_interval(secs => $7))
          RETURNING expires_at",
     )
     .bind(id)
     .bind(user_id)
     .bind(name)
+    .bind(audience)
     .bind(secret_hash)
     .bind(display_hint)
     .bind(lifetime_seconds)
@@ -396,6 +400,8 @@ pub async fn insert_grants_tx(
 pub struct LockedToken {
     /// Display name.
     pub name: String,
+    /// Immutable audience; a rotation keeps it.
+    pub audience: String,
     /// Creation time.
     pub created_at: DateTime<Utc>,
     /// Expiry time.
@@ -419,7 +425,7 @@ pub async fn lock_token_tx(
     token_id: Uuid,
 ) -> Result<Option<LockedToken>> {
     Ok(sqlx::query_as::<_, LockedToken>(
-        "SELECT name, created_at, expires_at, revoked_at,
+        "SELECT name, audience, created_at, expires_at, revoked_at,
                 expires_at <= clock_timestamp() AS expired
          FROM api_access_tokens WHERE id = $1 AND user_id = $2 FOR UPDATE",
     )
@@ -697,6 +703,30 @@ where
          WHERE token_id = $1 ORDER BY environment_id",
     )
     .bind(token_id)
+    .fetch_all(executor)
+    .await?)
+}
+
+/// Returns the ids in `environment_ids` whose environment is active, sorted.
+///
+/// SECURITY: A deactivated environment grants nothing even when a token and
+/// its owner still name it. NULL `is_active` is treated as inactive, as in the
+/// access-token service. Both bearer endpoints (`/mcp` tools and the REST
+/// admission in [`crate::auth::api_token`]) use this filter.
+///
+/// # Errors
+/// Returns database errors.
+pub async fn active_environment_ids<'e, E>(
+    executor: E,
+    environment_ids: &[Uuid],
+) -> Result<Vec<Uuid>>
+where
+    E: Executor<'e, Database = Postgres>,
+{
+    Ok(sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM environments WHERE id = ANY($1) AND COALESCE(is_active, false) ORDER BY id",
+    )
+    .bind(environment_ids)
     .fetch_all(executor)
     .await?)
 }

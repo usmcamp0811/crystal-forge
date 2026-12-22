@@ -741,6 +741,7 @@ async fn effective_environments(
 ) -> Result<Vec<Uuid>, ToolError> {
     let granted = CredentialIdentity::Restricted(caller.grant.clone())
         .reading_environments(
+            crate::auth::authorization::MCP_AUDIENCE,
             caller.owner_is_admin,
             caller.owner_environment_ids.clone(),
             required_scopes,
@@ -756,15 +757,10 @@ async fn effective_environments(
         return Ok(Vec::new());
     }
     // SECURITY: A deactivated environment grants nothing even when the token
-    // and the owner still name it. NULL `is_active` is treated as inactive,
-    // as in the access-token service.
-    sqlx::query_scalar(
-        "SELECT id FROM environments WHERE id=ANY($1) AND COALESCE(is_active,false) ORDER BY id",
-    )
-    .bind(&granted)
-    .fetch_all(pool)
-    .await
-    .map_err(|error| ToolError::Internal(error.into()))
+    // and the owner still name it.
+    crate::queries::access_tokens::active_environment_ids(pool, &granted)
+        .await
+        .map_err(ToolError::Internal)
 }
 
 pub(super) fn parse_arguments<T: DeserializeOwned>(arguments: Value) -> Result<T, ToolError> {

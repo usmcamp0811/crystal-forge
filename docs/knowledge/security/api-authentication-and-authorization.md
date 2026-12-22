@@ -67,6 +67,18 @@ input for future OIDC-owned PAT admission. It does not change browser session
 expiry. No PAT/MCP endpoints or token-row validator exist in this groundwork;
 the freshness helper is not wired to bearer admission.
 
+### Access tokens on REST routes
+
+A fixed list of GET routes also accepts an `api` audience access token in
+`Authorization: Bearer <token>` instead of a session (TASK-534.10.1). The
+middleware `auth::api_token::admission` admits the token, and the caller then
+reads as a Viewer whose environments are fixed to the token's effective
+environments (`AuthenticatedUser::token_environment_ids`). A token never acts
+as Admin. A `cfat_` credential on any other `/api/` route, or next to a
+session cookie, gets 401. See
+[REST API access with api access tokens](api-token-rest-access.md) for the
+allow-list and for how to add a route.
+
 ### Authentication modes
 
 The server reads the mode from the `auth_mode` setting (`AUTH_MODE`, default `oidc`). Only the routes of the active mode are registered.

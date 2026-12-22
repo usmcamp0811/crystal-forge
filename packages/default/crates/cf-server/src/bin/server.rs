@@ -49,7 +49,6 @@ use tower_http::cors::{Any, CorsLayer};
 use tracing::{debug, error, info, warn};
 use tracing_subscriber::EnvFilter;
 
-
 #[cfg(feature = "embedded-ui")]
 use crystal_forge::handlers::ui;
 
@@ -1243,10 +1242,7 @@ async fn main() -> anyhow::Result<()> {
             "/api/v1/caches/:id/niks3/discover",
             post(caches::discover_stored_niks3_cache),
         )
-        .route(
-            "/api/v1/caches/:id/metrics",
-            get(caches::get_cache_metrics),
-        )
+        .route("/api/v1/caches/:id/metrics", get(caches::get_cache_metrics))
         .route(
             "/api/v1/caches/:id",
             get(caches::get_cache_destination)
@@ -1332,6 +1328,17 @@ async fn main() -> anyhow::Result<()> {
             }
         }
     }
+
+    // Admits `api` access tokens (TASK-534.10.1) on the GET routes in
+    // `auth::api_token::API_TOKEN_ROUTES` and rejects a `cfat_` credential on
+    // every other `/api/` route. `route_layer` runs it for every route above,
+    // after routing, so the matched route pattern is known. Requests without
+    // an access token pass through unchanged. It must stay after the last
+    // route registration and before the UI fallback.
+    app = app.route_layer(axum::middleware::from_fn_with_state(
+        state.clone(),
+        crystal_forge::auth::api_token::admission,
+    ));
 
     app = add_ui_fallback(app);
 

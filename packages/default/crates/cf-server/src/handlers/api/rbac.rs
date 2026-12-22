@@ -1,7 +1,11 @@
+use std::collections::BTreeSet;
+
 use axum::http::HeaderMap;
 use sqlx::PgPool;
 use uuid::Uuid;
 
+use crate::auth::api_token::ApiTokenActor;
+use crate::auth::extractors::AuthenticatedUser;
 use crate::auth::session::{SESSION_COOKIE_NAME, extract_cookie, hash_token};
 use crate::models::auth_identity::AuthRole;
 use crate::queries::auth_identity::{get_session_by_token_hash, get_user_roles, is_user_active};
@@ -55,6 +59,55 @@ pub async fn authenticated_user_roles(
     headers: &HeaderMap,
 ) -> Option<(Uuid, Vec<AuthRole>)> {
     resolve_authenticated_roles(pool, headers).await
+}
+
+/// Resolves the caller of a read route that also accepts an `api` token.
+///
+/// `api_token` is the request extension that `auth::api_token::admission`
+/// inserts for an admitted token. It yields a Viewer-only caller limited to
+/// the token's effective environments; see
+/// [`AuthenticatedUser::token_environment_ids`]. Without it, the browser
+/// session is resolved as by [`authenticated_user_roles`].
+///
+/// SECURITY: A `cfat_` credential without an admission authenticates nothing,
+/// even next to a valid session cookie. Returns `None` for every failure;
+/// handlers keep their existing response for a missing session.
+pub async fn authenticated_reader(
+    pool: &PgPool,
+    headers: &HeaderMap,
+    api_token: Option<&ApiTokenActor>,
+) -> Option<AuthenticatedUser> {
+    if let Some(actor) = api_token {
+        return Some(AuthenticatedUser::from(actor));
+    }
+    if crate::handlers::api::access_tokens::bearer_access_token_presented(headers) {
+        return None;
+    }
+    let (user_id, roles) = resolve_authenticated_roles(pool, headers).await?;
+    Some(AuthenticatedUser {
+        user_id,
+        roles,
+        token_environment_ids: None,
+    })
+}
+
+/// Returns the environments that a reader may see without the Admin bypass.
+///
+/// An `api` token caller gets its effective environment set; a browser
+/// session gets its current memberships.
+///
+/// # Errors
+/// Returns a database error when memberships cannot be loaded.
+pub async fn reader_environment_ids(
+    pool: &PgPool,
+    reader: &AuthenticatedUser,
+) -> anyhow::Result<BTreeSet<Uuid>> {
+    match &reader.token_environment_ids {
+        Some(ids) => Ok(ids.clone()),
+        None => {
+            crate::queries::systems::get_user_environment_membership_ids(pool, reader.user_id).await
+        }
+    }
 }
 
 pub fn has_admin_role(roles: &[AuthRole]) -> bool {
