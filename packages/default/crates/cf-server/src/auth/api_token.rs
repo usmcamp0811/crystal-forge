@@ -1,5 +1,5 @@
 //! Bearer admission of `api` access tokens on allow-listed REST GET routes
-//! (CF-AGENT-ACCESS-001 milestone M5, TASK-534.10.1).
+//! (CF-AGENT-ACCESS-001 milestone M5 REST amendment, TASK-534.10.1).
 //!
 //! External integrations (dashboards, GRC and SIEM tools) read CVE and system
 //! data with `Authorization: Bearer cfat_v1_...` instead of a browser session.
@@ -13,35 +13,45 @@
 //!    is never ambiguous.
 //! 2. The method is not `GET`, or the matched route is not in
 //!    [`API_TOKEN_ROUTES`]: 401.
-//! 3. The header is not exactly one well-formed `Bearer` token, or
-//!    [`validate_presented_token`] rejects it: 401.
-//! 4. The token audience is not [`API_AUDIENCE`]: 401. An `mcp` token never
-//!    reads REST data.
-//! 5. The token does not grant the route's scope: 403.
-//! 6. Four requests of the same token are already in flight: 429.
+//! 3. The header is not exactly one well-formed `Bearer` token with a
+//!    parseable token id: 401. No database work happens before this point.
+//! 4. Four requests with the same token id are already in flight: 429. The
+//!    permit is taken before any database work, so a burst of requests for
+//!    one token cannot reach the database more than four at a time.
+//! 5. [`validate_presented_token`] rejects the token, or its audience is not
+//!    [`API_AUDIENCE`]: 401. An `mcp` token never reads REST data.
+//! 6. The token does not grant every scope of the route: 403.
 //!
-//! An admitted request continues with an [`ApiTokenActor`] request extension.
-//! The session extractors and [`crate::handlers::api::rbac::authenticated_reader`]
-//! turn it into a Viewer-only caller whose environment set is fixed to the
-//! token's effective environments. Handlers keep their existing role and
-//! environment checks, so the response equals the response for a non-Admin
-//! session that holds exactly those environments.
+//! Steps 5 and 6 and the handler run under one [`REQUEST_TIMEOUT`] deadline;
+//! on expiry the request is cancelled (open transactions roll back) and the
+//! response is 503.
+//!
+//! An admitted request continues with an [`ApiTokenActor`] request extension
+//! that carries the immutable [`RestrictedGrant`]. The session extractors and
+//! [`crate::handlers::api::rbac::authenticated_reader`] expose it as
+//! `CredentialIdentity::Restricted`. Domain services that refresh authority
+//! (POA&M reads, system inventory, system detail) intersect the grant with the
+//! owner's current state in their own transaction, so the grant survives every
+//! refresh and a token never gains the owner's Admin bypass.
 //!
 //! SECURITY: The token never acts as Admin, even for an Admin owner, and never
-//! reaches a state-changing route: the allow-list holds only GET routes. All
-//! 401 responses are identical and do not tell a missing, malformed, unknown,
+//! reaches a state-changing route: the allow-list holds only GET routes, and
+//! every POA&M mutation path admits only the `mcp` audience. All 401
+//! responses are identical and do not tell a missing, malformed, unknown,
 //! expired, revoked or wrong-audience token apart. Every response that this
-//! module builds sets `Cache-Control: no-store`. No log line or response
-//! contains the presented token.
+//! module builds or admits sets `Cache-Control: no-store`. No log line or
+//! response contains the presented token.
 //!
 //! To expose another route to `api` tokens: add it to [`API_TOKEN_ROUTES`]
-//! with its read scope, make its handler read the caller through
-//! `AuthenticatedUser` (extractor or `rbac::authenticated_reader`), add it to
-//! `openapi/api-token-rest.json` in this crate, and update
-//! `docs/knowledge/security/api-token-rest-access.md`. The unit tests below
-//! fail when the list, `bin/server.rs` and the OpenAPI file disagree.
+//! with every scope its response needs, make its handler read the caller
+//! through `AuthenticatedUser` and pass `AuthenticatedUser::credential` (never
+//! `BrowserSession`) to domain services, add it to `openapi/api-token-rest.json`
+//! in this crate, and update `docs/knowledge/security/api-token-rest-access.md`.
+//! The unit tests below fail when the list, `bin/server.rs` and the OpenAPI
+//! file disagree.
 
 use std::collections::BTreeSet;
+use std::time::Duration;
 
 use axum::{
     Json,
@@ -54,40 +64,58 @@ use chrono::Utc;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::auth::authorization::{API_AUDIENCE, CredentialIdentity};
+use crate::auth::access_token::parse_access_token;
+use crate::auth::authorization::{API_AUDIENCE, CredentialIdentity, RestrictedGrant};
 use crate::auth::session::{SESSION_COOKIE_NAME, extract_cookie};
 use crate::handlers::agent_request::CFState;
 use crate::queries::access_tokens::{active_environment_ids, touch_last_used};
 use crate::services::access_tokens::{AccessTokenSettings, validate_presented_token};
 
-/// Routes that accept an `api` token, as `(axum route pattern, scope)`.
+/// Scopes of the CVE list and export routes.
+const CVES: &[&str] = &["cves:read"];
+/// Scopes of the system list and detail routes.
+const SYSTEMS: &[&str] = &["systems:read"];
+/// Scopes of the per-system CVE routes. Their rows carry active and historical
+/// POA&M summaries, so they need `poams:read` too, as the restricted POA&M
+/// relationship services require.
+const CVES_POAMS: &[&str] = &["cves:read", "poams:read"];
+
+/// Routes that accept an `api` token, as `(axum route pattern, scopes)`.
 ///
-/// Only `GET` is accepted. The pattern is the exact string registered in
-/// `bin/server.rs`; the unit test `allow_list_matches_server_routes` fails
-/// when a pattern is not registered there as a GET route.
-pub const API_TOKEN_ROUTES: [(&str, &str); 16] = [
-    ("/api/v1/systems", "systems:read"),
-    ("/api/v1/systems/:id", "systems:read"),
-    ("/api/v1/systems/:id/cves", "cves:read"),
-    ("/api/v1/systems/:id/cve-inventory", "cves:read"),
-    ("/api/v1/systems/:id/cve-inventory-page", "cves:read"),
-    ("/api/v1/cves", "cves:read"),
-    ("/api/v1/cves/grouped", "cves:read"),
-    ("/api/v1/cves/stats", "cves:read"),
-    ("/api/v1/cves/packages", "cves:read"),
-    ("/api/v1/cves/inventory/pairs", "cves:read"),
-    ("/api/v1/cves/inventory/groups", "cves:read"),
-    ("/api/v1/cves/inventory/members", "cves:read"),
-    ("/api/v1/cves/export", "cves:read"),
-    ("/api/v1/cves/:cve_id", "cves:read"),
-    ("/api/v1/cves/:cve_id/systems", "cves:read"),
-    ("/api/v1/cves/:cve_id/fleet", "cves:read"),
+/// Only `GET` is accepted, and the token must hold every listed scope. The
+/// pattern is the exact string registered in `bin/server.rs`; the unit test
+/// `allow_list_matches_server_routes` fails when a pattern is not registered
+/// there as a GET route.
+///
+/// `/api/v1/cves/:cve_id/fleet` is deliberately absent: its service accepts
+/// only browser sessions and has no restricted projection of its POA&M
+/// dispositions.
+pub const API_TOKEN_ROUTES: [(&str, &[&str]); 15] = [
+    ("/api/v1/systems", SYSTEMS),
+    ("/api/v1/systems/:id", SYSTEMS),
+    ("/api/v1/systems/:id/cves", CVES_POAMS),
+    ("/api/v1/systems/:id/cve-inventory", CVES_POAMS),
+    ("/api/v1/systems/:id/cve-inventory-page", CVES_POAMS),
+    ("/api/v1/cves", CVES),
+    ("/api/v1/cves/grouped", CVES),
+    ("/api/v1/cves/stats", CVES),
+    ("/api/v1/cves/packages", CVES),
+    ("/api/v1/cves/inventory/pairs", CVES),
+    ("/api/v1/cves/inventory/groups", CVES),
+    ("/api/v1/cves/inventory/members", CVES),
+    ("/api/v1/cves/export", CVES),
+    ("/api/v1/cves/:cve_id", CVES),
+    ("/api/v1/cves/:cve_id/systems", CVES),
 ];
+
+/// Upper bound on one admitted request, from token validation to the
+/// response. The same value as the MCP endpoint.
+pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Realm in the `WWW-Authenticate` challenge of a 401 response.
 const WWW_AUTHENTICATE: &str = "Bearer realm=\"crystal-forge-api\"";
 
-/// Identifies the token and effective scope of an admitted request.
+/// Identifies the token, its immutable grant and its admission-time scope.
 ///
 /// [`admission`] inserts it as a request extension. Only the session
 /// extractors and `rbac::authenticated_reader` read it.
@@ -97,22 +125,27 @@ pub struct ApiTokenActor {
     pub token_id: Uuid,
     /// Owner whose current state bounded the admission.
     pub owner_user_id: Uuid,
-    /// Active environments that the token may read: the grant intersected
-    /// with the owner's current memberships (an Admin owner skips only the
-    /// membership side). Empty means no environment, never all.
+    /// Immutable grant (audience `api`). Domain services receive it as
+    /// `CredentialIdentity::Restricted` and intersect it with the owner's
+    /// current state in their own transaction.
+    pub grant: RestrictedGrant,
+    /// Active environments that the token could read at admission: the grant
+    /// intersected with the owner's memberships (an Admin owner skips only the
+    /// membership side). Single-statement list reads use this set; reads that
+    /// refresh authority use [`Self::grant`]. Empty means no environment.
     pub environment_ids: BTreeSet<Uuid>,
 }
 
-/// Returns the scope that a GET on `route` requires, or `None` when `api`
+/// Returns the scopes that a GET on `route` requires, or `None` when `api`
 /// tokens may not call it.
-pub fn route_scope(method: &Method, route: &str) -> Option<&'static str> {
+pub fn route_scopes(method: &Method, route: &str) -> Option<&'static [&'static str]> {
     if method != Method::GET {
         return None;
     }
     API_TOKEN_ROUTES
         .iter()
         .find(|(pattern, _)| *pattern == route)
-        .map(|(_, scope)| *scope)
+        .map(|(_, scopes)| *scopes)
 }
 
 fn no_store(mut response: Response) -> Response {
@@ -146,7 +179,7 @@ fn unauthorized() -> Response {
 /// The module documentation lists the check order and the response for each
 /// failure. A request without a `cfat_` credential, and any request outside
 /// `/api/`, continues to the session-authenticated handler unchanged.
-pub async fn admission(State(state): State<CFState>, mut request: Request, next: Next) -> Response {
+pub async fn admission(State(state): State<CFState>, request: Request, next: Next) -> Response {
     let headers = request.headers();
     if !request.uri().path().starts_with("/api/")
         || !crate::handlers::api::access_tokens::bearer_access_token_presented(headers)
@@ -160,41 +193,82 @@ pub async fn admission(State(state): State<CFState>, mut request: Request, next:
         .extensions()
         .get::<MatchedPath>()
         .map(|matched| matched.as_str().to_owned());
-    let Some(scope) = route
+    let Some(scopes) = route
         .as_deref()
-        .and_then(|route| route_scope(request.method(), route))
+        .and_then(|route| route_scopes(request.method(), route))
     else {
         return unauthorized();
     };
     let Some(presented) = crate::mcp::bearer_token(headers) else {
         return unauthorized();
     };
+    let Some(token_id) = parse_access_token(presented) else {
+        return unauthorized();
+    };
+    let presented = presented.to_owned();
+    // CONCURRENCY: The permit is taken before any database work and lives
+    // until the handler has built the response. A request over the limit
+    // fails at once and never waits.
+    let Some(_permit) = crate::mcp::try_acquire(token_id) else {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Too many concurrent requests for this token",
+        );
+    };
+    match tokio::time::timeout(
+        REQUEST_TIMEOUT,
+        admit_and_run(&state, presented, scopes, request, next),
+    )
+    .await
+    {
+        Ok(response) => response,
+        Err(_elapsed) => {
+            tracing::warn!(%token_id, "api token: request exceeded the time limit");
+            error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "timeout",
+                "The request timed out",
+            )
+        }
+    }
+}
 
-    let config = &state.server_config;
+/// Validates the token and runs the handler; steps 5 and 6 of the module
+/// documentation.
+async fn admit_and_run(
+    state: &CFState,
+    presented: String,
+    scopes: &'static [&'static str],
+    mut request: Request,
+    next: Next,
+) -> Response {
     // SECURITY: An unreadable freshness bound becomes zero seconds, which
     // denies every OIDC-owned account and never relaxes the check.
     let max_age = crate::config::entitlement_max_age_seconds_from_env().unwrap_or(0);
-    let settings = AccessTokenSettings::from_server_config(config, max_age);
+    let settings = AccessTokenSettings::from_server_config(&state.server_config, max_age);
     let Ok(validated) =
-        validate_presented_token(&state.pool, presented, Utc::now(), &settings).await
+        validate_presented_token(&state.pool, &presented, Utc::now(), &settings).await
     else {
         return unauthorized();
     };
+    drop(presented);
     if validated.grant.audience() != Some(API_AUDIENCE) {
         return unauthorized();
     }
     let token_id = validated.grant.token_id();
-    let Some(granted) = CredentialIdentity::Restricted(validated.grant).reading_environments(
+    let grant = validated.grant;
+    let Some(granted) = CredentialIdentity::Restricted(grant.clone()).reading_environments(
         API_AUDIENCE,
         validated.owner_is_admin,
         validated.owner_environment_ids,
-        &[scope],
+        scopes,
         Utc::now(),
     ) else {
         return error(
             StatusCode::FORBIDDEN,
             "forbidden",
-            &format!("This token does not grant {scope}"),
+            &format!("This token does not grant {}", scopes.join(", ")),
         );
     };
     let environment_ids = match active_environment_ids(&state.pool, &granted).await {
@@ -208,13 +282,6 @@ pub async fn admission(State(state): State<CFState>, mut request: Request, next:
                 "Authentication service unavailable",
             );
         }
-    };
-    let Some(_permit) = crate::mcp::try_acquire(token_id) else {
-        return error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "rate_limited",
-            "Too many concurrent requests for this token",
-        );
     };
     // `last_used_at` is informational and never part of an authorization
     // decision, so a failed write does not fail the request.
@@ -232,15 +299,18 @@ pub async fn admission(State(state): State<CFState>, mut request: Request, next:
     request.extensions_mut().insert(ApiTokenActor {
         token_id,
         owner_user_id: validated.owner_user_id,
+        grant,
         environment_ids,
     });
-    // CONCURRENCY: `_permit` lives until the handler has built the response.
     no_store(next.run(request).await)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Scopes that an `api` token can hold (`services::access_tokens`).
+    const API_SCOPES: [&str; 3] = ["cves:read", "poams:read", "systems:read"];
 
     /// Every allow-listed pattern must be registered as a GET route in
     /// `bin/server.rs`. Whitespace is removed so both rustfmt layouts of
@@ -251,46 +321,51 @@ mod tests {
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect();
-        for (pattern, scope) in API_TOKEN_ROUTES {
+        for (pattern, scopes) in API_TOKEN_ROUTES {
             let registration = format!(".route(\"{pattern}\",get(");
             assert!(
                 server.contains(&registration),
                 "{pattern} is not a GET route in bin/server.rs"
             );
-            assert!(
-                ["cves:read", "systems:read", "poams:read"].contains(&scope),
-                "{pattern} uses a scope that api tokens cannot hold: {scope}"
-            );
+            assert!(!scopes.is_empty(), "{pattern} needs a scope");
+            for scope in scopes {
+                assert!(
+                    API_SCOPES.contains(scope),
+                    "{pattern} uses a scope that api tokens cannot hold: {scope}"
+                );
+            }
         }
     }
 
     #[test]
-    fn only_get_on_listed_routes_has_a_scope() {
+    fn only_get_on_listed_routes_has_scopes() {
+        assert_eq!(route_scopes(&Method::GET, "/api/v1/systems"), Some(SYSTEMS));
         assert_eq!(
-            route_scope(&Method::GET, "/api/v1/systems"),
-            Some("systems:read")
+            route_scopes(&Method::GET, "/api/v1/systems/:id/cve-inventory-page"),
+            Some(CVES_POAMS)
         );
         assert_eq!(
-            route_scope(&Method::GET, "/api/v1/cves/export"),
-            Some("cves:read")
+            route_scopes(&Method::GET, "/api/v1/cves/export"),
+            Some(CVES)
         );
-        assert_eq!(route_scope(&Method::POST, "/api/v1/cves/export"), None);
-        assert_eq!(route_scope(&Method::HEAD, "/api/v1/cves"), None);
-        assert_eq!(route_scope(&Method::PATCH, "/api/v1/systems/:id"), None);
+        assert_eq!(route_scopes(&Method::POST, "/api/v1/cves/export"), None);
+        assert_eq!(route_scopes(&Method::HEAD, "/api/v1/cves"), None);
+        assert_eq!(route_scopes(&Method::PATCH, "/api/v1/systems/:id"), None);
         for hidden in [
+            "/api/v1/cves/:cve_id/fleet",
             "/api/v1/cves/summary",
             "/api/v1/cves/top-systems",
             "/api/v1/user/access-tokens",
             "/api/v1/admin/mcp/status",
             "/api/v1/systems/:id/cve-inventory-sources",
         ] {
-            assert_eq!(route_scope(&Method::GET, hidden), None, "{hidden}");
+            assert_eq!(route_scopes(&Method::GET, hidden), None, "{hidden}");
         }
     }
 
     /// The published contract (`openapi/api-token-rest.json`) lists exactly
-    /// the allow-listed routes, each as one GET with the same scope and a 401
-    /// response. Axum `:name` segments are `{name}` in OpenAPI.
+    /// the allow-listed routes, each as one GET with the same scopes and a
+    /// 401 response. Axum `:name` segments are `{name}` in OpenAPI.
     #[test]
     fn openapi_matches_allow_list() {
         let document: serde_json::Value =
@@ -316,10 +391,16 @@ mod tests {
                 })
                 .collect::<Vec<_>>()
                 .join("/");
+            let documented_scopes: Vec<&str> = get["x-cf-scopes"]
+                .as_array()
+                .unwrap_or_else(|| panic!("{path} documents x-cf-scopes"))
+                .iter()
+                .map(|scope| scope.as_str().unwrap_or_default())
+                .collect();
             assert_eq!(
-                get["x-cf-scope"].as_str(),
-                route_scope(&Method::GET, &route),
-                "{path} scope"
+                Some(documented_scopes.as_slice()),
+                route_scopes(&Method::GET, &route),
+                "{path} scopes"
             );
             documented.insert(route);
         }

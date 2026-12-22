@@ -71,10 +71,11 @@ the freshness helper is not wired to bearer admission.
 
 A fixed list of GET routes also accepts an `api` audience access token in
 `Authorization: Bearer <token>` instead of a session (TASK-534.10.1). The
-middleware `auth::api_token::admission` admits the token, and the caller then
-reads as a Viewer whose environments are fixed to the token's effective
-environments (`AuthenticatedUser::token_environment_ids`). A token never acts
-as Admin. A `cfat_` credential on any other `/api/` route, or next to a
+middleware `auth::api_token::admission` admits the token. The caller's only
+role is Viewer and its credential is `CredentialIdentity::Restricted` with the
+token's immutable grant (`AuthenticatedUser::credential`), never a browser
+session. Reads that refresh authority intersect the grant with the owner's
+current state in their own transaction. A token never acts as Admin. A `cfat_` credential on any other `/api/` route, or next to a
 session cookie, gets 401. See
 [REST API access with api access tokens](api-token-rest-access.md) for the
 allow-list and for how to add a route.

@@ -16,6 +16,7 @@ use sqlx::PgPool;
 use uuid::Uuid;
 
 use crate::auth::api_token::ApiTokenActor;
+use crate::auth::authorization::CredentialIdentity;
 use crate::auth::session::{SESSION_COOKIE_NAME, extract_cookie, hash_token};
 use crate::config::ServerConfig;
 use crate::handlers::api::access_tokens::bearer_access_token_presented;
@@ -72,15 +73,13 @@ impl IntoResponse for AuthError {
 ///
 /// An admitted `api` access token ([`ApiTokenActor`]) also produces this
 /// value: `user_id` is the token owner, `roles` is only Viewer, and
-/// `token_environment_ids` holds the token's effective environments.
+/// `api_token` carries the token's immutable grant.
 #[derive(Debug, Clone)]
 pub struct AuthenticatedUser {
     pub user_id: Uuid,
     pub roles: Vec<AuthRole>,
-    /// `None` for a browser session. For an `api` token, the only
-    /// environments the caller may read; scope resolvers use this set instead
-    /// of `user_environment_memberships`. Empty means no environment.
-    pub token_environment_ids: Option<BTreeSet<Uuid>>,
+    /// `None` for a browser session. `Some` for an admitted `api` token.
+    pub api_token: Option<ApiTokenActor>,
 }
 
 impl From<&ApiTokenActor> for AuthenticatedUser {
@@ -90,8 +89,41 @@ impl From<&ApiTokenActor> for AuthenticatedUser {
         Self {
             user_id: actor.owner_user_id,
             roles: vec![AuthRole::Viewer],
-            token_environment_ids: Some(actor.environment_ids.clone()),
+            api_token: Some(actor.clone()),
         }
+    }
+}
+
+impl AuthenticatedUser {
+    /// Returns the credential to pass to domain services.
+    ///
+    /// SECURITY: An `api` token is always `CredentialIdentity::Restricted`
+    /// with its immutable grant, never `BrowserSession`. Services that reload
+    /// the owner's roles and memberships then intersect them with the grant
+    /// instead of restoring the owner's full authority.
+    pub fn credential(&self) -> CredentialIdentity {
+        match &self.api_token {
+            Some(actor) => CredentialIdentity::Restricted(actor.grant.clone()),
+            None => CredentialIdentity::BrowserSession,
+        }
+    }
+
+    /// Returns the environments that an `api` token could read at admission,
+    /// or `None` for a browser session.
+    ///
+    /// Use it only for single-statement reads that do not refresh authority;
+    /// a read that reloads owner state must use the grant from
+    /// [`Self::credential`] inside its transaction.
+    pub fn token_environment_ids(&self) -> Option<&BTreeSet<Uuid>> {
+        self.api_token.as_ref().map(|actor| &actor.environment_ids)
+    }
+
+    /// Returns the immutable granted environments of an `api` token, or `None`
+    /// for a browser session.
+    pub fn token_grant_environment_ids(&self) -> Option<&BTreeSet<Uuid>> {
+        self.api_token
+            .as_ref()
+            .map(|actor| actor.grant.environment_ids())
     }
 }
 
@@ -182,7 +214,7 @@ where
         Ok(AuthenticatedUser {
             user_id: session.user_id,
             roles,
-            token_environment_ids: None,
+            api_token: None,
         })
     }
 }
@@ -306,7 +338,7 @@ mod tests {
         let admin_user = AuthenticatedUser {
             user_id: Uuid::new_v4(),
             roles: vec![AuthRole::Admin],
-            token_environment_ids: None,
+            api_token: None,
         };
 
         assert!(admin_user.is_admin());
@@ -317,7 +349,7 @@ mod tests {
         let operator_user = AuthenticatedUser {
             user_id: Uuid::new_v4(),
             roles: vec![AuthRole::Operator],
-            token_environment_ids: None,
+            api_token: None,
         };
 
         assert!(!operator_user.is_admin());
@@ -327,7 +359,7 @@ mod tests {
         let viewer_user = AuthenticatedUser {
             user_id: Uuid::new_v4(),
             roles: vec![AuthRole::Viewer],
-            token_environment_ids: None,
+            api_token: None,
         };
 
         assert!(!viewer_user.is_admin());
@@ -341,7 +373,7 @@ mod tests {
         let multi_role_user = AuthenticatedUser {
             user_id: Uuid::new_v4(),
             roles: vec![AuthRole::Admin, AuthRole::Operator],
-            token_environment_ids: None,
+            api_token: None,
         };
 
         assert!(multi_role_user.is_admin());
@@ -355,7 +387,7 @@ mod tests {
         let admin_user = AuthenticatedUser {
             user_id: Uuid::new_v4(),
             roles: vec![AuthRole::Admin],
-            token_environment_ids: None,
+            api_token: None,
         };
 
         assert!(admin_user.is_operator_or_higher());
@@ -366,7 +398,7 @@ mod tests {
         let user = AuthenticatedUser {
             user_id: Uuid::new_v4(),
             roles: vec![],
-            token_environment_ids: None,
+            api_token: None,
         };
 
         assert!(!user.has_any_role());
@@ -375,17 +407,36 @@ mod tests {
     }
 
     #[test]
-    fn api_token_caller_is_a_scoped_viewer_without_admin_bypass() {
-        let environment = Uuid::new_v4();
+    fn api_token_caller_is_a_restricted_viewer_without_admin_bypass() {
+        let granted = Uuid::new_v4();
+        let other = Uuid::new_v4();
+        let token_id = Uuid::new_v4();
         let user = AuthenticatedUser::from(&ApiTokenActor {
-            token_id: Uuid::new_v4(),
+            token_id,
             owner_user_id: Uuid::new_v4(),
-            environment_ids: [environment].into(),
+            grant: crate::auth::authorization::RestrictedGrant::new(
+                token_id,
+                Some(crate::auth::authorization::API_AUDIENCE.to_owned()),
+                ["cves:read".to_owned()].into(),
+                [granted, other].into(),
+                chrono::Utc::now() + chrono::Duration::hours(1),
+            ),
+            environment_ids: [granted].into(),
         });
         assert_eq!(user.roles, vec![AuthRole::Viewer]);
         assert!(!user.is_admin());
         assert!(!user.is_operator_or_higher());
-        assert_eq!(user.token_environment_ids, Some([environment].into()));
+        assert_eq!(user.token_environment_ids(), Some(&[granted].into()));
+        assert_eq!(
+            user.token_grant_environment_ids(),
+            Some(&[granted, other].into())
+        );
+        // The credential is never a browser session, so a POA&M refresh
+        // cannot restore the owner's Admin bypass.
+        match user.credential() {
+            CredentialIdentity::Restricted(grant) => assert_eq!(grant.token_id(), token_id),
+            CredentialIdentity::BrowserSession => panic!("api token became a browser session"),
+        }
     }
 
     #[test]

@@ -75,16 +75,9 @@ pub(super) async fn actor(
         .await
         .map_err(|_| error_response(PoamError::Database(anyhow::anyhow!("actor lookup failed"))))?
         .unwrap_or_else(|| user.user_id.to_string());
-    let environment_ids = match &user.token_environment_ids {
-        Some(ids) => ids.iter().copied().collect(),
-        None => user_environment_ids(pool, user.user_id)
-            .await
-            .map_err(|e| error_response(PoamError::Database(e)))?,
-    };
-    // SECURITY: An `api` token caller reaches this actor only on allow-listed
-    // GET routes (`auth::api_token::API_TOKEN_ROUTES`). It reads as a Viewer
-    // session limited to the token's effective environments: `is_admin` and
-    // `can_mutate` are false because its only role is Viewer.
+    let environment_ids = user_environment_ids(pool, user.user_id)
+        .await
+        .map_err(|e| error_response(PoamError::Database(e)))?;
     Ok(PoamActor {
         credential: crate::auth::authorization::CredentialIdentity::BrowserSession,
         user_id: user.user_id,

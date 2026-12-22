@@ -1,9 +1,12 @@
 //! REST access with `api` audience tokens (TASK-534.10.1).
 //!
 //! Each SQLx test owns an isolated database with the production migrations.
-//! The tests mount the real handlers on the same paths as `bin/server.rs`,
-//! add `auth::api_token::admission` with `route_layer` as the server does,
-//! and speak HTTP to them. Tokens are issued through the access-token service.
+//! The tests mount the real handler of every route in
+//! `auth::api_token::API_TOKEN_ROUTES` on the same path as `bin/server.rs`,
+//! plus the token-management routes, add `auth::api_token::admission` with
+//! `route_layer` as the server does, and speak HTTP to them. Fixtures seed
+//! scanned hosts with sealed CVE findings and POA&Ms, so authorization
+//! refreshes in the POA&M services are exercised with real data.
 //!
 //! Two routes use stand-in handlers on purpose: `/api/v1/not-listed` (a GET
 //! route outside the allow-list) and the `POST` side of `/api/v1/cves/export`.
@@ -22,19 +25,24 @@ use axum::{
 };
 use chrono::Utc;
 use crystal_forge::api::models::CreateAccessTokenRequest;
-use crystal_forge::auth::api_token;
-use crystal_forge::auth::session::{SESSION_COOKIE_NAME, hash_token};
+use crystal_forge::auth::api_token::{self, API_TOKEN_ROUTES};
+use crystal_forge::auth::authorization::CredentialIdentity;
+use crystal_forge::auth::session::{CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, hash_token};
 use crystal_forge::handlers::{
     agent_request::CFState,
-    api::{cves, poam, systems},
+    api::{access_tokens, cves, systems},
 };
 use crystal_forge::mcp;
 use crystal_forge::models::auth_identity::AuthRole;
+use crystal_forge::models::poam::{
+    AddCveFindingRequest, CreateCvePoamRequest, CveObservationReference, PoamRisk,
+};
 use crystal_forge::queries::{
     auth_identity::{create_user_session, insert_user_environment_membership, sync_user_role},
     users::insert_user,
 };
 use crystal_forge::services::access_tokens::{self as service, AccessTokenSettings};
+use crystal_forge::services::poam::{self as poam_service, PoamActor, SystemClock};
 use crystal_forge::{
     config::ServerConfig, queue::QueueNotifier, server::jobs::BackgroundJobRegistry,
 };
@@ -45,6 +53,8 @@ use tokio::sync::Notify;
 use uuid::Uuid;
 
 const CHALLENGE: &str = "Bearer realm=\"crystal-forge-api\"";
+const ALL_API_SCOPES: &[&str] = &["cves:read", "poams:read", "systems:read"];
+const CVE: &str = "CVE-2099-0001";
 
 // ---------------------------------------------------------------------------
 // Fixtures
@@ -105,19 +115,190 @@ async fn environment(pool: &PgPool) -> Uuid {
         .expect("insert environment")
 }
 
-/// Inserts an active system in `environment_id` (`None`: unassigned).
-async fn system(pool: &PgPool, environment_id: Option<Uuid>) -> Uuid {
+/// One managed host with a consistent running report for its NixOS
+/// derivation, so a sealed scan becomes Current exact CVE authority.
+struct Host {
+    system_id: Uuid,
+    derivation_id: i32,
+}
+
+async fn host(pool: &PgPool, environment_id: Option<Uuid>) -> Host {
     let suffix = Uuid::new_v4().simple().to_string();
-    sqlx::query_scalar(
-        "INSERT INTO systems(hostname,is_active,public_key,derivation,system_configuration_name,environment_id) \
-         VALUES($1,true,$2,'test-derivation',$1,$3) RETURNING id",
+    let hostname = format!("api-{suffix}");
+    let flake: i32 =
+        sqlx::query_scalar("INSERT INTO flakes(name,repo_url) VALUES($1,$2) RETURNING id")
+            .bind(format!("api-flake-{suffix}"))
+            .bind(format!("https://example.invalid/{suffix}.git"))
+            .fetch_one(pool)
+            .await
+            .expect("insert flake");
+    let commit: i32 = sqlx::query_scalar(
+        "INSERT INTO commits(flake_id,git_commit_hash,commit_timestamp) VALUES($1,$2,now()) RETURNING id",
     )
-    .bind(format!("api-{suffix}"))
+    .bind(flake)
+    .bind(format!("{suffix}{}", &suffix[..8]))
+    .fetch_one(pool)
+    .await
+    .expect("insert commit");
+    let system_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO systems(hostname,is_active,public_key,derivation,flake_id,system_configuration_name,environment_id) \
+         VALUES($1,true,$2,'test-derivation',$3,$1,$4) RETURNING id",
+    )
+    .bind(&hostname)
     .bind(format!("api-key-{suffix}"))
+    .bind(flake)
     .bind(environment_id)
     .fetch_one(pool)
     .await
-    .expect("insert system")
+    .expect("insert system");
+    let store_path = format!("/nix/store/{suffix}-api-system");
+    let derivation_id: i32 = sqlx::query_scalar(
+        "INSERT INTO derivations(commit_id,derivation_type,derivation_name,derivation_path, \
+         status_id,completed_at,store_path) VALUES($1,'nixos',$2,$3,10,now(),$4) RETURNING id",
+    )
+    .bind(commit)
+    .bind(&hostname)
+    .bind(format!("{store_path}.drv"))
+    .bind(&store_path)
+    .fetch_one(pool)
+    .await
+    .expect("insert system derivation");
+    sqlx::query(
+        "INSERT INTO system_states(hostname,change_reason,store_path,generation, \
+         generation_matches_current_store_path) VALUES($1,'startup',$2,1,true)",
+    )
+    .bind(&hostname)
+    .bind(&store_path)
+    .execute(pool)
+    .await
+    .expect("insert running report");
+    Host {
+        system_id,
+        derivation_id,
+    }
+}
+
+/// Seals one completed schema-1 scan with two findings on the host.
+async fn seal_scan(pool: &PgPool, host: &Host) -> Vec<CveObservationReference> {
+    let scan_id = Uuid::new_v4();
+    sqlx::query(
+        "INSERT INTO cve_scans(id,derivation_id,scanner_name,status) VALUES($1,$2,'api-test','in_progress')",
+    )
+    .bind(scan_id)
+    .bind(host.derivation_id)
+    .execute(pool)
+    .await
+    .expect("insert scan");
+    let mut references = Vec::new();
+    for (cve_id, package) in [(CVE, "pkg"), ("CVE-2099-0002", "pkg2")] {
+        sqlx::query(
+            "INSERT INTO cves(id,cvss_v3_score,description) VALUES($1,9.8,'Parser overflow') \
+             ON CONFLICT(id) DO NOTHING",
+        )
+        .bind(cve_id)
+        .execute(pool)
+        .await
+        .expect("insert CVE");
+        let path = format!("/nix/store/{}-{package}.drv", Uuid::new_v4().simple());
+        sqlx::query(
+            "INSERT INTO cve_scan_vulnerability_observations( \
+             scan_id,canonical_cve_id,canonical_package_name,observed_package_name, \
+             observed_package_version,observed_derivation_path,is_whitelisted,detection_method) \
+             VALUES($1,$2,$3,$3,'1.0',$4,false,'api-test')",
+        )
+        .bind(scan_id)
+        .bind(cve_id)
+        .bind(package)
+        .bind(&path)
+        .execute(pool)
+        .await
+        .expect("insert observation");
+        references.push(CveObservationReference {
+            system_id: host.system_id,
+            scan_id,
+            occurrence_derivation_path: path,
+            canonical_cve_id: cve_id.into(),
+            canonical_package_name: package.into(),
+        });
+    }
+    sqlx::query(
+        "UPDATE cve_scans SET status='completed',completed_at=now(),evidence_schema_version=1 WHERE id=$1",
+    )
+    .bind(scan_id)
+    .execute(pool)
+    .await
+    .expect("seal scan");
+    references
+}
+
+/// Two environments, each with one scanned host carrying the same findings,
+/// and one unassigned scanned host.
+struct Fleet {
+    env_a: Uuid,
+    env_b: Uuid,
+    host_a: Host,
+    host_b: Host,
+    unassigned: Host,
+    observations_a: Vec<CveObservationReference>,
+    observations_b: Vec<CveObservationReference>,
+}
+
+async fn fleet(pool: &PgPool) -> Fleet {
+    let env_a = environment(pool).await;
+    let env_b = environment(pool).await;
+    let host_a = host(pool, Some(env_a)).await;
+    let host_b = host(pool, Some(env_b)).await;
+    let unassigned = host(pool, None).await;
+    let observations_a = seal_scan(pool, &host_a).await;
+    let observations_b = seal_scan(pool, &host_b).await;
+    seal_scan(pool, &unassigned).await;
+    Fleet {
+        env_a,
+        env_b,
+        host_a,
+        host_b,
+        unassigned,
+        observations_a,
+        observations_b,
+    }
+}
+
+fn browser_admin(user_id: Uuid) -> PoamActor {
+    PoamActor {
+        credential: CredentialIdentity::BrowserSession,
+        user_id,
+        identifier: format!("api-admin-{user_id}@example.invalid"),
+        is_admin: true,
+        can_mutate: true,
+        environment_ids: Vec::new(),
+        request_origin: None,
+    }
+}
+
+async fn create_poam(
+    pool: &PgPool,
+    actor: &PoamActor,
+    observation: &CveObservationReference,
+) -> (Uuid, i64) {
+    let detail = poam_service::create_cve(
+        pool,
+        actor,
+        CreateCvePoamRequest {
+            observation: observation.clone(),
+            title: "Upgrade vulnerable package".into(),
+            plan: "Update the nixpkgs input".into(),
+            owner: "API owner".into(),
+            assignee: None,
+            target_date: None,
+            risk: PoamRisk::High,
+            default_milestones: false,
+            assignment_version_ids: Vec::new(),
+        },
+        &SystemClock,
+    )
+    .await
+    .expect("create CVE POA&M");
+    (detail.poam.id, detail.poam.revision)
 }
 
 struct Token {
@@ -151,6 +332,21 @@ async fn issue(
     }
 }
 
+/// Fills a route pattern from `API_TOKEN_ROUTES` with fixture values.
+fn concrete_path(pattern: &str, fleet: &Fleet) -> String {
+    let path = pattern
+        .replace(":id", &fleet.host_a.system_id.to_string())
+        .replace(":cve_id", CVE);
+    match pattern {
+        "/api/v1/cves/inventory/groups" => format!("{path}?group_by=environment"),
+        "/api/v1/cves/inventory/members" => {
+            format!("{path}?group_by=environment&group_id={}", fleet.env_a)
+        }
+        "/api/v1/cves/export" => format!("{path}?format=csv"),
+        _ => path,
+    }
+}
+
 // ---------------------------------------------------------------------------
 // HTTP harness
 // ---------------------------------------------------------------------------
@@ -173,10 +369,10 @@ struct Server {
     client: Client,
 }
 
-/// Mounts the production handlers of the allow-listed routes used here, the
-/// MCP endpoint and two stand-ins, then adds the admission layer exactly as
-/// `bin/server.rs` does. `stats` replaces the `/api/v1/cves/stats` handler
-/// when a test needs a handler that waits.
+/// Mounts the production handlers of every allow-listed route, the token
+/// management routes, the MCP endpoint and two stand-ins, then adds the
+/// admission layer exactly as `bin/server.rs` does. `stats` replaces the
+/// `/api/v1/cves/stats` handler when a test needs a handler that waits.
 fn router(pool: &PgPool, config: ServerConfig, stats: Option<Router<CFState>>) -> Router {
     let state = CFState::new(
         pool.clone(),
@@ -188,12 +384,43 @@ fn router(pool: &PgPool, config: ServerConfig, stats: Option<Router<CFState>>) -
         .route("/api/v1/systems", get(systems::list_systems))
         .route("/api/v1/systems/:id", get(systems::get_system))
         .route("/api/v1/systems/:id/cves", get(systems::get_system_cves))
+        .route(
+            "/api/v1/systems/:id/cve-inventory",
+            get(systems::get_system_cve_inventory),
+        )
+        .route(
+            "/api/v1/systems/:id/cve-inventory-page",
+            get(systems::get_system_cve_inventory_page),
+        )
         .route("/api/v1/cves", get(cves::list_cves))
+        .route("/api/v1/cves/grouped", get(cves::list_cves_grouped))
+        .route("/api/v1/cves/packages", get(cves::list_package_names))
+        .route(
+            "/api/v1/cves/inventory/pairs",
+            get(cves::list_inventory_pairs),
+        )
+        .route(
+            "/api/v1/cves/inventory/groups",
+            get(cves::list_inventory_groups),
+        )
+        .route(
+            "/api/v1/cves/inventory/members",
+            get(cves::list_inventory_members),
+        )
         .route(
             "/api/v1/cves/export",
             get(cves::export_cves).post(|| async { StatusCode::OK }),
         )
-        .route("/api/v1/cves/:cve_id/fleet", get(poam::fleet_cve_detail))
+        .route("/api/v1/cves/:cve_id", get(cves::get_cve_detail))
+        .route("/api/v1/cves/:cve_id/systems", get(cves::get_cve_systems))
+        .route(
+            "/api/v1/user/access-token-policy",
+            get(access_tokens::get_policy),
+        )
+        .route(
+            "/api/v1/user/access-tokens",
+            get(access_tokens::list_access_tokens).post(access_tokens::create_access_token),
+        )
         .route("/api/v1/not-listed", get(|| async { StatusCode::OK }))
         .route(
             "/mcp",
@@ -287,73 +514,64 @@ fn assert_unauthorized(reply: &Reply, secret: &str) {
     assert!(!reply.text.contains(secret));
 }
 
+/// The per-system CVE routes that carry POA&M relationships.
+fn system_cve_paths(system_id: Uuid) -> [String; 3] {
+    [
+        format!("/api/v1/systems/{system_id}/cves"),
+        format!("/api/v1/systems/{system_id}/cve-inventory"),
+        format!("/api/v1/systems/{system_id}/cve-inventory-page"),
+    ]
+}
+
 // ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 
-/// AC4: a token reads the allow-listed routes like a Viewer session that
-/// holds exactly the token's effective environments.
+/// AC4: every allow-listed route, with populated data, answers an Operator
+/// owner's restricted token exactly as a Viewer session that holds the
+/// token's environment.
 #[sqlx::test]
-async fn api_token_reads_like_a_viewer_session_with_the_same_environments(pool: PgPool) {
-    let granted = environment(&pool).await;
-    let other = environment(&pool).await;
-    let visible = system(&pool, Some(granted)).await;
-    let hidden = system(&pool, Some(other)).await;
-    let (owner, _) = user(&pool, AuthRole::Operator, &[granted, other]).await;
-    let (_, viewer) = user(&pool, AuthRole::Viewer, &[granted]).await;
-    let token = issue(
-        &pool,
-        owner,
-        "api",
-        &["cves:read", "systems:read"],
-        &[granted],
-    )
-    .await;
+async fn every_allow_listed_route_matches_a_viewer_session(pool: PgPool) {
+    let fleet = fleet(&pool).await;
+    let (owner, _) = user(&pool, AuthRole::Operator, &[fleet.env_a, fleet.env_b]).await;
+    let (_, viewer) = user(&pool, AuthRole::Viewer, &[fleet.env_a]).await;
+    let token = issue(&pool, owner, "api", ALL_API_SCOPES, &[fleet.env_a]).await;
     let server = start(&pool).await;
 
-    let by_token = server.bearer("/api/v1/systems", &token.secret).await;
-    let by_session = server.session("/api/v1/systems", &viewer).await;
-    assert_eq!(system_ids(&by_token), [visible.to_string()]);
-    assert_eq!(system_ids(&by_token), system_ids(&by_session));
-    assert_eq!(by_token.header("cache-control"), Some("no-store"));
+    for (pattern, _) in API_TOKEN_ROUTES {
+        let path = concrete_path(pattern, &fleet);
+        let by_token = server.bearer(&path, &token.secret).await;
+        let by_session = server.session(&path, &viewer).await;
+        assert_eq!(by_token.status, 200, "{path}: {}", by_token.text);
+        assert_eq!(by_token.status, by_session.status, "{path}");
+        assert_eq!(by_token.text, by_session.text, "{path}");
+        assert_eq!(by_token.header("cache-control"), Some("no-store"), "{path}");
+        for hidden in [fleet.host_b.system_id, fleet.unassigned.system_id] {
+            assert!(
+                !by_token.text.contains(&hidden.to_string()),
+                "{path} reveals a hidden system"
+            );
+        }
+    }
 
-    let detail = server
-        .bearer(&format!("/api/v1/systems/{visible}"), &token.secret)
-        .await;
-    assert_eq!(detail.status, 200, "{}", detail.text);
-    assert_eq!(detail.body["id"], visible.to_string());
+    let systems = server.bearer("/api/v1/systems", &token.secret).await;
+    assert_eq!(system_ids(&systems), [fleet.host_a.system_id.to_string()]);
 
     // Hidden and absent systems give the same 404 as for the session.
-    for path in [
-        format!("/api/v1/systems/{hidden}"),
-        format!("/api/v1/systems/{}", Uuid::new_v4()),
-        format!("/api/v1/systems/{hidden}/cves"),
+    for system_id in [
+        fleet.host_b.system_id,
+        fleet.unassigned.system_id,
+        Uuid::new_v4(),
     ] {
-        let token_reply = server.bearer(&path, &token.secret).await;
-        let session_reply = server.session(&path, &viewer).await;
-        assert_eq!(token_reply.status, 404, "{path}: {}", token_reply.text);
-        assert_eq!(token_reply.status, session_reply.status, "{path}");
-        assert_eq!(token_reply.body, session_reply.body, "{path}");
+        for path in std::iter::once(format!("/api/v1/systems/{system_id}"))
+            .chain(system_cve_paths(system_id))
+        {
+            let by_token = server.bearer(&path, &token.secret).await;
+            let by_session = server.session(&path, &viewer).await;
+            assert_eq!(by_token.status, 404, "{path}: {}", by_token.text);
+            assert_eq!(by_token.body, by_session.body, "{path}");
+        }
     }
-
-    for path in ["/api/v1/cves", "/api/v1/cves/stats"] {
-        let token_reply = server.bearer(path, &token.secret).await;
-        let session_reply = server.session(path, &viewer).await;
-        assert_eq!(token_reply.status, 200, "{path}: {}", token_reply.text);
-        assert_eq!(token_reply.body, session_reply.body, "{path}");
-    }
-
-    let export = server
-        .bearer("/api/v1/cves/export?format=csv", &token.secret)
-        .await;
-    assert_eq!(export.status, 200, "{}", export.text);
-    assert!(
-        export
-            .header("content-type")
-            .is_some_and(|value| value.starts_with("text/csv")),
-        "{:?}",
-        export.header("content-type")
-    );
 
     let last_used: Option<chrono::DateTime<Utc>> =
         sqlx::query_scalar("SELECT last_used_at FROM api_access_tokens WHERE id = $1")
@@ -364,45 +582,146 @@ async fn api_token_reads_like_a_viewer_session_with_the_same_environments(pool: 
     assert!(last_used.is_some(), "admission records last_used_at");
 }
 
-/// AC8: an Admin owner's token is limited to its grant and never sees
-/// unassigned systems or Admin-only data.
+/// Review P0.1 regression: a restricted token never inherits the owner's
+/// POA&M authority. Admin- and Operator-owned tokens limited to environment
+/// A read the POA&M of a host in A, and get 404 (full or not found) once a
+/// linked POA&M also covers environment B, while the owner's own session
+/// still reads it.
 #[sqlx::test]
-async fn admin_owned_token_never_acts_as_admin(pool: PgPool) {
-    let granted = environment(&pool).await;
-    let other = environment(&pool).await;
-    let visible = system(&pool, Some(granted)).await;
-    let _hidden = system(&pool, Some(other)).await;
-    let unassigned = system(&pool, None).await;
+async fn restricted_token_never_inherits_the_owner_poam_authority(pool: PgPool) {
+    let fleet = fleet(&pool).await;
+    let (creator, _) = user(&pool, AuthRole::Admin, &[]).await;
+    let creator = browser_admin(creator);
     let (admin, admin_session) = user(&pool, AuthRole::Admin, &[]).await;
-    let token = issue(&pool, admin, "api", &["systems:read"], &[granted]).await;
+    let (operator, operator_session) =
+        user(&pool, AuthRole::Operator, &[fleet.env_a, fleet.env_b]).await;
+    let tokens = [
+        issue(&pool, admin, "api", ALL_API_SCOPES, &[fleet.env_a]).await,
+        issue(&pool, operator, "api", ALL_API_SCOPES, &[fleet.env_a]).await,
+    ];
     let server = start(&pool).await;
 
-    let by_token = server.bearer("/api/v1/systems", &token.secret).await;
-    assert_eq!(system_ids(&by_token), [visible.to_string()]);
-    let by_session = server.session("/api/v1/systems", &admin_session).await;
-    assert_eq!(by_session.status, 200, "{}", by_session.text);
-    assert!(system_ids(&by_session).contains(&unassigned.to_string()));
+    let (in_scope, _) = create_poam(&pool, &creator, &fleet.observations_a[0]).await;
+    for token in &tokens {
+        for path in system_cve_paths(fleet.host_a.system_id) {
+            let reply = server.bearer(&path, &token.secret).await;
+            assert_eq!(reply.status, 200, "{path}: {}", reply.text);
+            assert!(reply.text.contains(&in_scope.to_string()), "{path}");
+        }
+    }
 
-    let reply = server
-        .bearer(&format!("/api/v1/systems/{unassigned}"), &token.secret)
-        .await;
-    assert_eq!(reply.status, 404, "{}", reply.text);
+    // A plan that also covers a host in environment B.
+    let (shared, revision) = create_poam(&pool, &creator, &fleet.observations_a[1]).await;
+    poam_service::link_cve_finding(
+        &pool,
+        &creator,
+        shared,
+        AddCveFindingRequest {
+            revision,
+            observation: fleet.observations_b[1].clone(),
+        },
+        &SystemClock,
+    )
+    .await
+    .expect("link hidden subject");
+
+    for (token, session) in tokens.iter().zip([&admin_session, &operator_session]) {
+        for path in system_cve_paths(fleet.host_a.system_id) {
+            let reply = server.bearer(&path, &token.secret).await;
+            assert_eq!(reply.status, 404, "{path}: {}", reply.text);
+            assert!(!reply.text.contains(&shared.to_string()), "{path}");
+            let owner = server.session(&path, session).await;
+            assert_eq!(owner.status, 200, "{path}: {}", owner.text);
+            assert!(owner.text.contains(&shared.to_string()), "{path}");
+        }
+        // The host in environment B and the unassigned host stay hidden.
+        for system_id in [fleet.host_b.system_id, fleet.unassigned.system_id] {
+            let reply = server
+                .bearer(&format!("/api/v1/systems/{system_id}"), &token.secret)
+                .await;
+            assert_eq!(reply.status, 404, "{}", reply.text);
+        }
+    }
 }
 
-/// AC5, AC6: wrong audience, a session cookie next to the token, an
-/// unlisted route and a write method are rejected before any handler runs.
+/// Review P1.1: per-system CVE routes return POA&M data and need poams:read.
 #[sqlx::test]
-async fn wrong_audience_cookie_unlisted_route_and_write_are_rejected(pool: PgPool) {
-    let granted = environment(&pool).await;
-    let (owner, owner_session) = user(&pool, AuthRole::Operator, &[granted]).await;
-    let api = issue(
+async fn system_cve_routes_require_poams_read(pool: PgPool) {
+    let fleet = fleet(&pool).await;
+    let (owner, _) = user(&pool, AuthRole::Viewer, &[fleet.env_a]).await;
+    let token = issue(
         &pool,
         owner,
         "api",
         &["cves:read", "systems:read"],
-        &[granted],
+        &[fleet.env_a],
     )
     .await;
+    let server = start(&pool).await;
+
+    for path in system_cve_paths(fleet.host_a.system_id) {
+        let reply = server.bearer(&path, &token.secret).await;
+        assert_eq!(reply.status, 403, "{path}: {}", reply.text);
+        assert_eq!(reply.body["error"], "forbidden");
+        assert_eq!(reply.header("cache-control"), Some("no-store"));
+    }
+    let reply = server.bearer("/api/v1/cves", &token.secret).await;
+    assert_eq!(reply.status, 200, "{}", reply.text);
+}
+
+/// AC9: membership removal and environment deactivation take effect on the
+/// next request.
+#[sqlx::test]
+async fn membership_removal_and_environment_deactivation_fail_closed(pool: PgPool) {
+    let fleet = fleet(&pool).await;
+    let (owner, _) = user(&pool, AuthRole::Operator, &[fleet.env_a]).await;
+    let token = issue(&pool, owner, "api", ALL_API_SCOPES, &[fleet.env_a]).await;
+    let server = start(&pool).await;
+    let detail = format!("/api/v1/systems/{}", fleet.host_a.system_id);
+
+    let assert_hidden = |label: &'static str| {
+        let server = &server;
+        let token = &token;
+        let detail = &detail;
+        let host = fleet.host_a.system_id;
+        async move {
+            let list = server.bearer("/api/v1/systems", &token.secret).await;
+            assert!(system_ids(&list).is_empty(), "{label}");
+            for path in std::iter::once(detail.clone()).chain(system_cve_paths(host)) {
+                let reply = server.bearer(&path, &token.secret).await;
+                assert_eq!(reply.status, 404, "{label} {path}: {}", reply.text);
+            }
+        }
+    };
+
+    assert_eq!(server.bearer(&detail, &token.secret).await.status, 200);
+    sqlx::query("DELETE FROM user_environment_memberships WHERE user_id = $1")
+        .bind(owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_hidden("membership removed").await;
+
+    insert_user_environment_membership(&pool, owner, fleet.env_a)
+        .await
+        .unwrap();
+    assert_eq!(server.bearer(&detail, &token.secret).await.status, 200);
+    sqlx::query("UPDATE environments SET is_active = false WHERE id = $1")
+        .bind(fleet.env_a)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_hidden("environment deactivated").await;
+}
+
+/// AC5, AC6: wrong audience, a session cookie next to the token, an
+/// unlisted route, the excluded fleet route and a write method are rejected
+/// before any handler runs.
+#[sqlx::test]
+async fn wrong_audience_cookie_unlisted_route_and_write_are_rejected(pool: PgPool) {
+    let granted = environment(&pool).await;
+    let (owner, owner_session) = user(&pool, AuthRole::Operator, &[granted]).await;
+    let api = issue(&pool, owner, "api", ALL_API_SCOPES, &[granted]).await;
     let mcp_token = issue(&pool, owner, "mcp", &["cves:read"], &[granted]).await;
     let server = start(&pool).await;
 
@@ -435,9 +754,12 @@ async fn wrong_audience_cookie_unlisted_route_and_write_are_rejected(pool: PgPoo
     .await;
     assert_unauthorized(&reply, &api.secret);
 
-    // A GET route outside the allow-list and a write on a listed path.
-    let reply = server.bearer("/api/v1/not-listed", &api.secret).await;
-    assert_unauthorized(&reply, &api.secret);
+    // A GET route outside the allow-list, token management, and a write on a
+    // listed path.
+    for path in ["/api/v1/not-listed", "/api/v1/user/access-tokens"] {
+        let reply = server.bearer(path, &api.secret).await;
+        assert_unauthorized(&reply, &api.secret);
+    }
     let reply = send(
         server
             .client
@@ -450,7 +772,10 @@ async fn wrong_audience_cookie_unlisted_route_and_write_are_rejected(pool: PgPoo
     assert_unauthorized(&reply, &api.secret);
 
     // A malformed or unknown token gets the same response.
-    for presented in ["cfat_v1_nope", "cfat_v1_00000000000000000000000000000000_x"] {
+    for presented in [
+        "cfat_v1_nope",
+        "cfat_v1_00000000000000000000000000000000_xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+    ] {
         let reply = server.bearer("/api/v1/cves", presented).await;
         assert_unauthorized(&reply, presented);
     }
@@ -478,13 +803,14 @@ async fn listed_route_without_scope_is_forbidden(pool: PgPool) {
     assert_eq!(reply.status, 200, "{}", reply.text);
 }
 
-/// AC9: revocation, owner deactivation and the kill switch fail closed on
-/// the next request.
+/// AC9: revocation, expiry, owner deactivation and the kill switch fail
+/// closed on the next request.
 #[sqlx::test]
-async fn revoked_deactivated_and_disabled_fail_closed(pool: PgPool) {
+async fn revoked_expired_deactivated_and_disabled_fail_closed(pool: PgPool) {
     let granted = environment(&pool).await;
     let (owner, _) = user(&pool, AuthRole::Viewer, &[granted]).await;
     let revoked = issue(&pool, owner, "api", &["cves:read"], &[granted]).await;
+    let expired = issue(&pool, owner, "api", &["cves:read"], &[granted]).await;
     let kept = issue(&pool, owner, "api", &["cves:read"], &[granted]).await;
     let server = start(&pool).await;
 
@@ -497,6 +823,18 @@ async fn revoked_deactivated_and_disabled_fail_closed(pool: PgPool) {
         .expect("revoke token");
     let reply = server.bearer("/api/v1/cves", &revoked.secret).await;
     assert_unauthorized(&reply, &revoked.secret);
+
+    sqlx::query(
+        "UPDATE api_access_tokens
+         SET created_at = now() - interval '2 days', expires_at = now() - interval '1 second'
+         WHERE id = $1",
+    )
+    .bind(expired.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let reply = server.bearer("/api/v1/cves", &expired.secret).await;
+    assert_unauthorized(&reply, &expired.secret);
 
     let disabled = serve(router(
         &pool,
@@ -577,6 +915,52 @@ async fn fifth_concurrent_request_is_rate_limited(pool: PgPool) {
         server.bearer("/api/v1/cves", &token.secret).await.status,
         200
     );
+}
+
+/// AC2: issuing over HTTP needs the browser session and the CSRF pair; the
+/// issued token then reads REST data.
+#[sqlx::test]
+async fn http_issuance_requires_session_and_csrf(pool: PgPool) {
+    let fleet = fleet(&pool).await;
+    let (owner, session) = user(&pool, AuthRole::Viewer, &[fleet.env_a]).await;
+    let server = start(&pool).await;
+    let body = json!({
+        "name": "dashboard",
+        "audience": "api",
+        "expires_in_days": 30,
+        "environment_ids": [fleet.env_a],
+        "scopes": ["cves:read", "systems:read"],
+    })
+    .to_string();
+    let post = |csrf: Option<&str>| {
+        let mut cookie = format!("{SESSION_COOKIE_NAME}={session}");
+        let mut builder = server
+            .client
+            .post(format!("{}/api/v1/user/access-tokens", server.base))
+            .header("content-type", "application/json")
+            .body(body.clone());
+        if let Some(csrf) = csrf {
+            cookie.push_str(&format!("; {CSRF_COOKIE_NAME}={csrf}"));
+            builder = builder.header("x-csrf-token", csrf);
+        }
+        builder.header("cookie", cookie)
+    };
+
+    let rejected = send(post(None)).await;
+    assert_eq!(rejected.status, 403, "{}", rejected.text);
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM api_access_tokens WHERE user_id=$1")
+        .bind(owner)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 0, "a rejected request creates nothing");
+
+    let created = send(post(Some("csrf-value"))).await;
+    assert_eq!(created.status, 201, "{}", created.text);
+    assert_eq!(created.body["audience"], "api", "{}", created.text);
+    let secret = created.body["token"].as_str().expect("one-time secret");
+    let systems = server.bearer("/api/v1/systems", secret).await;
+    assert_eq!(system_ids(&systems), [fleet.host_a.system_id.to_string()]);
 }
 
 /// AC2, AC3: issue rules per audience; rotation keeps the audience and the

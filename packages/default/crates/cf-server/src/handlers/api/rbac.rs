@@ -64,9 +64,10 @@ pub async fn authenticated_user_roles(
 /// Resolves the caller of a read route that also accepts an `api` token.
 ///
 /// `api_token` is the request extension that `auth::api_token::admission`
-/// inserts for an admitted token. It yields a Viewer-only caller limited to
-/// the token's effective environments; see
-/// [`AuthenticatedUser::token_environment_ids`]. Without it, the browser
+/// inserts for an admitted token. It yields a Viewer-only caller that carries
+/// the token's immutable grant. Handlers MUST pass
+/// [`AuthenticatedUser::credential`] to domain services and the grant
+/// environments to transactional visibility checks. Without it, the browser
 /// session is resolved as by [`authenticated_user_roles`].
 ///
 /// SECURITY: A `cfat_` credential without an admission authenticates nothing,
@@ -87,14 +88,15 @@ pub async fn authenticated_reader(
     Some(AuthenticatedUser {
         user_id,
         roles,
-        token_environment_ids: None,
+        api_token: None,
     })
 }
 
 /// Returns the environments that a reader may see without the Admin bypass.
 ///
-/// An `api` token caller gets its effective environment set; a browser
-/// session gets its current memberships.
+/// An `api` token caller gets its admission-time effective environment set; a
+/// browser session gets its current memberships. Use the result only for the
+/// pre-check before a transaction; the transaction rechecks against the grant.
 ///
 /// # Errors
 /// Returns a database error when memberships cannot be loaded.
@@ -102,7 +104,7 @@ pub async fn reader_environment_ids(
     pool: &PgPool,
     reader: &AuthenticatedUser,
 ) -> anyhow::Result<BTreeSet<Uuid>> {
-    match &reader.token_environment_ids {
+    match reader.token_environment_ids() {
         Some(ids) => Ok(ids.clone()),
         None => {
             crate::queries::systems::get_user_environment_membership_ids(pool, reader.user_id).await

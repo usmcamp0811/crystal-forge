@@ -163,13 +163,14 @@ async fn restricted_credential_refresh_preserves_grant_and_current_owner_interse
           WHERE canonical_cve_id=$1 AND canonical_package_name=$2), '[]'::jsonb),
         COALESCE((SELECT jsonb_agg(to_jsonb(audit) ORDER BY audit.id)
           FROM admin_audit_events audit WHERE actor_user_id=$3), '[]'::jsonb)"#;
-    let before_mutation: (serde_json::Value, serde_json::Value) = sqlx::query_as(mutation_state_sql)
-        .bind(cve)
-        .bind(package)
-        .bind(user)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+    let before_mutation: (serde_json::Value, serde_json::Value) =
+        sqlx::query_as(mutation_state_sql)
+            .bind(cve)
+            .bind(package)
+            .bind(user)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
     assert!(matches!(
         poam_service::triage_fleet_cve(
             &pool,
@@ -361,13 +362,12 @@ async fn restricted_credential_refresh_preserves_grant_and_current_owner_interse
         .execute(&pool)
         .await
         .unwrap();
-    let currently_visible: bool =
-        sqlx::query_scalar("SELECT poam_visible_to_environments($1,$2)")
-            .bind(shared_poam_id)
-            .bind(vec![staging])
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    let currently_visible: bool = sqlx::query_scalar("SELECT poam_visible_to_environments($1,$2)")
+        .bind(shared_poam_id)
+        .bind(vec![staging])
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     assert!(currently_visible);
     let browser_relationships = poam_service::cve_relationships_for_rows(
         &pool,
@@ -8157,7 +8157,7 @@ async fn cve_dashboard_reads_scope_before_aggregation_and_count_distinct_hosts(p
             &AuthenticatedUser {
                 user_id,
                 roles: vec![role],
-                token_environment_ids: None,
+                api_token: None,
             },
         )
         .await
@@ -8172,7 +8172,7 @@ async fn cve_dashboard_reads_scope_before_aggregation_and_count_distinct_hosts(p
         &AuthenticatedUser {
             user_id: hidden.user_id,
             roles: vec![AuthRole::Admin],
-            token_environment_ids: None,
+            api_token: None,
         },
     )
     .await

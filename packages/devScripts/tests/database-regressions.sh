@@ -526,6 +526,10 @@ SQL
     cargo test --offline --package cf-server --lib \
       queries::cves::tests::current_header_metadata_distinguishes_cves_findings_and_unknown \
       -- --ignored --exact --test-threads=1
+    # TASK-534.10.1: the inventory transaction rechecks an api token grant.
+    cargo test --offline --package cf-server --lib \
+      queries::cves::tests::authorized_system_inventory_rechecks_the_token_grant \
+      -- --ignored --exact --test-threads=1
     cargo test --offline --package cf-server --lib \
       queries::environments::tests::db_tests::optional_policy_sets_accept_empty_and_reject_invalid_without_changes \
       -- --ignored --exact --test-threads=1

@@ -217,7 +217,7 @@ pub async fn get_system(
             reader.user_id,
             caller_role,
             Some(system_id),
-            reader.token_environment_ids.as_ref(),
+            reader.token_grant_environment_ids(),
         )
         .await
         {
@@ -1465,7 +1465,9 @@ pub async fn get_system_cves(
     }
 
     let actor = PoamActor {
-        credential: crate::auth::authorization::CredentialIdentity::BrowserSession,
+        // SECURITY: An `api` token stays Restricted with its immutable grant,
+        // so the POA&M refresh never restores the owner's authority.
+        credential: reader.credential(),
         user_id,
         identifier: user_id.to_string(),
         is_admin: matches!(caller_role, Role::Admin),
@@ -1498,6 +1500,9 @@ pub async fn get_system_cves(
     .await
     {
         Ok(value) => value,
+        // A restricted caller gets the same 404 as for a hidden system when a
+        // linked POA&M has a subject outside its grant (full or not found).
+        Err(poam_service::PoamError::NotFound) => return not_found(),
         Err(_) => return internal_error("Failed to load CVE remediation context"),
     };
 
@@ -1572,7 +1577,9 @@ pub async fn get_system_cve_inventory(
         return not_found();
     }
     let actor = PoamActor {
-        credential: crate::auth::authorization::CredentialIdentity::BrowserSession,
+        // SECURITY: An `api` token stays Restricted with its immutable grant,
+        // so the POA&M refresh never restores the owner's authority.
+        credential: reader.credential(),
         user_id,
         identifier: user_id.to_string(),
         is_admin: matches!(caller_role, Role::Admin),
@@ -1595,6 +1602,7 @@ pub async fn get_system_cve_inventory(
         &mut transaction,
         system_id,
         user_id,
+        reader.token_grant_environment_ids(),
         &SystemCveInventoryPageRequest::legacy_complete(),
     )
     .await
@@ -1635,6 +1643,9 @@ pub async fn get_system_cve_inventory(
         .await
         {
             Ok(value) => value,
+            // A restricted caller gets the same 404 as for a hidden system when a
+            // linked POA&M has a subject outside its grant (full or not found).
+            Err(poam_service::PoamError::NotFound) => return not_found(),
             Err(_) => return internal_error("Failed to load CVE remediation context"),
         }
     };
@@ -1719,7 +1730,9 @@ pub async fn get_system_cve_inventory_page(
         return not_found();
     }
     let actor = PoamActor {
-        credential: crate::auth::authorization::CredentialIdentity::BrowserSession,
+        // SECURITY: An `api` token stays Restricted with its immutable grant,
+        // so the POA&M refresh never restores the owner's authority.
+        credential: reader.credential(),
         user_id,
         identifier: user_id.to_string(),
         is_admin: matches!(caller_role, Role::Admin),
@@ -1747,14 +1760,19 @@ pub async fn get_system_cve_inventory_page(
     {
         return internal_error("Failed to load system CVE inventory");
     }
-    let inventory =
-        match fetch_authorized_system_cve_inventory_tx(&mut transaction, system_id, user_id, &page)
-            .await
-        {
-            Ok(Some(value)) => value,
-            Ok(None) => return not_found(),
-            Err(error) => return system_cve_inventory_page_error_response(&error),
-        };
+    let inventory = match fetch_authorized_system_cve_inventory_tx(
+        &mut transaction,
+        system_id,
+        user_id,
+        reader.token_grant_environment_ids(),
+        &page,
+    )
+    .await
+    {
+        Ok(Some(value)) => value,
+        Ok(None) => return not_found(),
+        Err(error) => return system_cve_inventory_page_error_response(&error),
+    };
     // SECURITY: Relationship authority is resolved only for exact rows
     // returned in this page. A cursor cannot cause legacy evidence or an
     // off-page identity to receive remediation context.
@@ -1778,6 +1796,9 @@ pub async fn get_system_cve_inventory_page(
         .await
         {
             Ok(value) => value,
+            // A restricted caller gets the same 404 as for a hidden system when a
+            // linked POA&M has a subject outside its grant (full or not found).
+            Err(poam_service::PoamError::NotFound) => return not_found(),
             Err(_) => return internal_error("Failed to load CVE remediation context"),
         }
     };

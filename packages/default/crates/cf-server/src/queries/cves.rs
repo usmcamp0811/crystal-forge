@@ -83,7 +83,7 @@ impl CveReadScope {
     /// Returns a database error when current environment memberships cannot be
     /// loaded for a non-Admin user.
     pub async fn for_user(pool: &PgPool, user: &AuthenticatedUser) -> Result<Self> {
-        if let Some(environment_ids) = &user.token_environment_ids {
+        if let Some(environment_ids) = user.token_environment_ids() {
             return Ok(Self::Environments(
                 environment_ids.iter().copied().collect(),
             ));
@@ -718,6 +718,7 @@ pub async fn fetch_authorized_system_cve_inventory(
         &mut transaction,
         system_id,
         user_id,
+        None,
         &SystemCveInventoryPageRequest::legacy_complete(),
     )
     .await?;
@@ -735,12 +736,21 @@ pub async fn fetch_authorized_system_cve_inventory(
 /// Returns a database or pagination error. Returns `Ok(None)` when the system
 /// is absent or hidden from the user. Visibility is decided before cursor
 /// parsing, which preserves hidden-as-absent non-disclosure.
+///
+/// `token_grant` is `Some` only for an `api` access token caller and holds
+/// the token's immutable granted environments. The system must then also be
+/// in an active granted environment. The check runs in the caller's snapshot,
+/// together with the owner's current Admin role or membership, so a system
+/// move or membership change between admission and this read cannot widen
+/// access, and the owner's Admin role skips only the membership side.
 pub(crate) async fn fetch_authorized_system_cve_inventory_tx(
     transaction: &mut Transaction<'_, Postgres>,
     system_id: Uuid,
     user_id: Uuid,
+    token_grant: Option<&BTreeSet<Uuid>>,
     page: &SystemCveInventoryPageRequest,
 ) -> Result<Option<SystemCveInventoryQuery>> {
+    let token_grant: Option<Vec<Uuid>> = token_grant.map(|ids| ids.iter().copied().collect());
     let visible = sqlx::query_scalar::<_, bool>(
         r#"SELECT EXISTS(
              SELECT 1 FROM systems system
@@ -755,10 +765,16 @@ pub(crate) async fn fetch_authorized_system_cve_inventory_tx(
                         WHERE assignment.user_id=actor.id AND assignment.role='admin')
                  OR EXISTS(SELECT 1 FROM user_environment_memberships membership
                            WHERE membership.user_id=actor.id
-                             AND membership.environment_id=system.environment_id)))"#,
+                             AND membership.environment_id=system.environment_id))
+               AND ($3::uuid[] IS NULL OR EXISTS(
+                 SELECT 1 FROM environments environment
+                 WHERE environment.id=system.environment_id
+                   AND environment.id=ANY($3::uuid[])
+                   AND COALESCE(environment.is_active,false))))"#,
     )
     .bind(system_id)
     .bind(user_id)
+    .bind(token_grant)
     .fetch_one(&mut **transaction)
     .await?;
     if !visible {
@@ -3618,6 +3634,101 @@ mod tests {
         .expect("legacy package vulnerability should persist");
     }
 
+    /// TASK-534.10.1 (review P0.2): the inventory transaction rechecks an
+    /// `api` token grant against the system's environment in its own
+    /// snapshot. A move, a lost membership or a deactivated environment after
+    /// admission denies the read, and an Admin owner gains nothing outside
+    /// the grant.
+    #[sqlx::test]
+    #[ignore = "requires an isolated PostgreSQL database with CREATEDB"]
+    async fn authorized_system_inventory_rechecks_the_token_grant(pool: PgPool) {
+        let suffix = Uuid::new_v4().simple().to_string();
+        let (system, _) = inventory_test_system(&pool, &suffix).await;
+        let system_id = system.id;
+        let admin = inventory_test_user(&pool, "admin", true).await;
+        let operator = inventory_test_user(&pool, "operator", true).await;
+        let mut environments = Vec::new();
+        for label in ["granted", "other"] {
+            let id: Uuid =
+                sqlx::query_scalar("INSERT INTO environments(name) VALUES($1) RETURNING id")
+                    .bind(format!("grant-{label}-{suffix}"))
+                    .fetch_one(&pool)
+                    .await
+                    .expect("grant environment should persist");
+            sqlx::query(
+                "INSERT INTO user_environment_memberships(user_id,environment_id) VALUES($1,$2)",
+            )
+            .bind(operator)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .expect("operator membership should persist");
+            environments.push(id);
+        }
+        let (granted, other) = (environments[0], environments[1]);
+        let grant: BTreeSet<Uuid> = [granted].into();
+        let move_to = |environment: Uuid| {
+            let pool = pool.clone();
+            async move {
+                sqlx::query("UPDATE systems SET environment_id=$2 WHERE id=$1")
+                    .bind(system_id)
+                    .bind(environment)
+                    .execute(&pool)
+                    .await
+                    .expect("system move should persist");
+            }
+        };
+        let read = |user: Uuid, token_grant: Option<BTreeSet<Uuid>>| {
+            let pool = pool.clone();
+            async move {
+                let mut transaction = pool.begin().await.expect("transaction should begin");
+                let visible = fetch_authorized_system_cve_inventory_tx(
+                    &mut transaction,
+                    system_id,
+                    user,
+                    token_grant.as_ref(),
+                    &SystemCveInventoryPageRequest::default(),
+                )
+                .await
+                .expect("inventory read should not fail")
+                .is_some();
+                transaction
+                    .rollback()
+                    .await
+                    .expect("transaction should roll back");
+                visible
+            }
+        };
+
+        move_to(granted).await;
+        assert!(read(admin, Some(grant.clone())).await);
+        assert!(read(operator, Some(grant.clone())).await);
+
+        // The system moved out of the grant after admission.
+        move_to(other).await;
+        assert!(!read(admin, Some(grant.clone())).await);
+        assert!(!read(operator, Some(grant.clone())).await);
+        assert!(read(admin, None).await, "the Admin session is unchanged");
+
+        // The owner lost the membership; the grant alone grants nothing.
+        move_to(granted).await;
+        sqlx::query("DELETE FROM user_environment_memberships WHERE user_id=$1")
+            .bind(operator)
+            .execute(&pool)
+            .await
+            .expect("membership removal should persist");
+        assert!(!read(operator, Some(grant.clone())).await);
+
+        // A deactivated granted environment grants nothing, even to an Admin
+        // owner.
+        sqlx::query("UPDATE environments SET is_active=false WHERE id=$1")
+            .bind(granted)
+            .execute(&pool)
+            .await
+            .expect("environment deactivation should persist");
+        assert!(!read(admin, Some(grant)).await);
+    }
+
     async fn inventory_test_user(pool: &PgPool, role: &str, active: bool) -> Uuid {
         let user_id = Uuid::new_v4();
         sqlx::query(
@@ -5338,6 +5449,7 @@ mod tests {
             &mut hidden_transaction,
             system.id,
             viewer,
+            None,
             &SystemCveInventoryPageRequest {
                 after: Some("not-a-cursor".into()),
                 ..SystemCveInventoryPageRequest::default()

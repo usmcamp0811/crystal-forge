@@ -758,6 +758,41 @@ Release gate: no P0/P1 security/authorization findings unresolved, no missing UI
 - Admin-managed service principals and independent environment/capability grants for long-running automation.
 - Evaluate OAuth later only when named clients require it. Do not silently broaden existing PATs.
 
+### M5 REST amendment: api audience
+
+Owner decision 2026-12-22 (not in v1.1), delivered by TASK-534.10. Integrations
+such as BI dashboards need plain HTTP reads, which neither MCP nor a browser
+session serves. This amendment adds a third channel to section 4.1; the `cli`
+audience and service principals above stay future work.
+
+- **Audience.** A new audience `api` next to `mcp`. A token has exactly one
+  audience; grants stay immutable. `/mcp` admits only `mcp`; the REST
+  admission admits only `api`. Existing `mcp` tokens never gain REST access.
+- **Owner model.** Personal owner tokens as in M1. An organization that wants
+  a non-human owner uses a dedicated user account until service principals
+  exist.
+- **Channel.** `Authorization: Bearer <token>` on an explicit allow-list of
+  `GET` routes under `/api/v1`. Every other route, every state-changing
+  method, token management and Admin routes reject the token with 401. A
+  request that also carries a session cookie gets 401.
+- **Scopes.** `api` tokens may hold only `cves:read`, `poams:read` and the new
+  `systems:read` (REST only). A route requires every scope its representation
+  needs; a representation with POA&M data requires `poams:read`.
+- **Authorization.** Section 4.2 applies unchanged. The token is a
+  restricted credential with Viewer role and never a browser session. Every
+  read that refreshes authority intersects the immutable grant with the
+  owner's current state inside its transaction. No Admin bypass, no
+  unassigned systems. POA&M representations are full or not found (section
+  4.4).
+- **Limits.** Token lifetime policy as in section 5.2; four concurrent requests
+  per token, taken before database work; 30-second request deadline.
+- **Release boundary.** Slice 1 (TASK-534.10.1: audience, scope, admission, CVE
+  and system routes) is not released to users without slice 2
+  (TASK-534.10.2: POA&M routes and the audience-aware Profile UI), because
+  the M1 Profile UI labels every token as MCP.
+- **Contract.** [REST API access with api access tokens](api-token-rest-access.md)
+  and the OpenAPI file `packages/default/crates/cf-server/openapi/api-token-rest.json`.
+
 ## 17. Implementation map and documentation deliverables
 
 Expected areas of change (exact names are implementation choices):
@@ -835,4 +870,5 @@ Implementation rule: do not mark any milestone complete until all its requiremen
 | Section 7 extension (owner decision 2026-11-21, not in v1.1) | TASK-534.8 | Bundle draft tools (`create_bundle_draft`, `update_bundle_draft`) with exact policy-version membership, the read-only candidate impact preview (`preview_bundle_impact`, resolver candidate mode), migration 0345 (bundle `draft_revision`, version-level agent attribution), browser bundle create and update audit events and the Compliance view agent marker implemented ([MCP server](mcp-server.md#bundle-authoring-and-impact-preview)); unverified: no build or test result recorded yet |
 | Section 9.3 extension (TASK-542 finding 1, not in v1.1) | TASK-542.1 | `list_system_scans` (`cves:read`) and the `latest_sealed_scan` reference of `list_scan_findings` implemented ([MCP server](mcp-server.md#scan-history-and-the-head-fallback)); no migration or scope change; Draft MR !356, verification evidence recorded in the task |
 | Sections 3.2, 4.1, 7, M5 | TASK-534 / M5 | Independent CLI audience/service principal schema and enforcement tests; future work |
+| M5 REST amendment (owner decision 2026-12-22, not in v1.1) | TASK-534.10 (slices TASK-534.10.1, TASK-534.10.2) | `api` audience, `systems:read`, REST GET allow-list with restricted-credential reads ([REST API access](api-token-rest-access.md)); slice 1 in Draft MR !363, evidence recorded in the task; slice 2 unimplemented |
 | Section 15 and release gate | TASK-534, all milestone owners | Real integration owners and documented unverified gaps; no acceptance test claimed passed |

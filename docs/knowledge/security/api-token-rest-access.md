@@ -27,11 +27,18 @@ sources:
 
 ## Status
 
-TASK-534.10.1 (slice 1 of TASK-534.10, CF-AGENT-ACCESS-001 milestone M5)
-implements the `api` audience, the `systems:read` scope, bearer admission and
-the CVE and system routes below. Slice 2 (TASK-534.10.2) adds the POA&M
-routes and the "Used by" choice in Profile > Access Tokens. Until slice 2
-merges, the Profile UI creates only `mcp` tokens; use the
+TASK-534.10.1 (slice 1 of TASK-534.10) implements the `api` audience, the
+`systems:read` scope, bearer admission and the CVE and system routes below.
+The audience is an approved amendment to milestone M5 of
+[CF-AGENT-ACCESS-001](agent-access-tokens-mcp-remediation-context.md#m5-rest-amendment-api-audience).
+Slice 2 (TASK-534.10.2) adds the POA&M routes and the audience-aware Profile >
+Access Tokens UI.
+
+**Release gate:** do not release slice 1 to users without slice 2. Until
+slice 2 merges, the Profile UI creates only `mcp` tokens, and it shows an
+existing `api` token with MCP labels and MCP connection instructions (token
+detail subtitle and the secret reveal after a rotation). Create and rotate
+`api` tokens only with the
 [interim procedure](#create-an-api-token-before-the-profile-ui-supports-it).
 
 This concept describes implemented code. Build and database-test results for
@@ -55,11 +62,12 @@ other endpoint.
 | --- | --- |
 | Allow-list, admission middleware, unit tests | `packages/default/crates/cf-server/src/auth/api_token.rs` |
 | Middleware registration | `packages/default/crates/cf-server/src/bin/server.rs` (`route_layer`, before the UI fallback) |
-| Token caller as a scoped Viewer | `AuthenticatedUser::token_environment_ids` in `src/auth/extractors.rs`; `authenticated_reader` and `reader_environment_ids` in `src/handlers/api/rbac.rs` |
+| Token caller and its restricted credential | `AuthenticatedUser::api_token` and `AuthenticatedUser::credential` in `src/auth/extractors.rs`; `authenticated_reader` and `reader_environment_ids` in `src/handlers/api/rbac.rs` |
+| Grant rechecks inside transactions | `lock_receiver_read_scope` in `src/handlers/api/compliance.rs` (system detail); `fetch_authorized_system_cve_inventory_tx` in `src/queries/cves.rs` (system inventory); `restricted_read_audience` and `current_reading_actor_for_scopes_tx` in `src/services/poam.rs` (POA&M relationships) |
 | Audience and scope catalog | `SCOPES` and `validate_shape` in `src/services/access_tokens.rs`; constants in `src/auth/authorization.rs` |
 | Database allowlist | `migrations/0349_api_access_token_audience.sql` |
 | Published contract | `packages/default/crates/cf-server/openapi/api-token-rest.json` (OpenAPI 3.1) |
-| HTTP tests | `packages/default/crates/cf-server/tests/api_token_rest.rs` (database-test selection) |
+| HTTP tests | `packages/default/crates/cf-server/tests/api_token_rest.rs`; library test `queries::cves::tests::authorized_system_inventory_rechecks_the_token_grant` (database-test selections) |
 
 ## Admission
 
@@ -73,23 +81,49 @@ flowchart TD
   B -- yes --> U[401]
   B -- no --> C{GET on an allow-listed route?}
   C -- no --> U
-  C -- yes --> D{One well-formed Bearer token and validate_presented_token admits it?}
+  C -- yes --> D{One well-formed Bearer token with a parseable id?}
   D -- no --> U
-  D -- yes --> E{Audience is api?}
-  E -- no --> U
-  E -- yes --> F{Token grants the route scope?}
-  F -- no --> G[403 forbidden]
-  F -- yes --> H{Fewer than 4 requests of this token in flight?}
+  D -- yes --> H{Fewer than 4 requests of this token id in flight?}
   H -- no --> R[429 rate_limited]
-  H -- yes --> I[Handler runs as a Viewer limited to the token environments]
+  H -- yes --> V{validate_presented_token admits it and audience is api?}
+  V -- no --> U
+  V -- yes --> F{Token grants every scope of the route?}
+  F -- no --> G[403 forbidden]
+  F -- yes --> I[Handler runs with the restricted credential]
 ```
 
-The effective environments are the token grant intersected with the owner's
-current memberships (an Admin owner skips only the membership side) and with
-active environments. The handler then sees a caller whose only role is Viewer
-and whose environment set is fixed to those environments. Handlers keep their
-existing role and environment checks, so the response is the same as for a
-non-Admin browser session that holds exactly those environments.
+No database work happens before the concurrency permit, so a burst of
+requests for one token reaches the database at most four at a time.
+Validation, the scope check and the handler run under one 30-second deadline
+(`REQUEST_TIMEOUT`, the same as MCP); on expiry the request is cancelled,
+open transactions roll back, and the response is 503 `timeout`. A normal
+admitted request runs about seven admission statements (token, OIDC identity,
+owner roles and memberships, scopes, environments, active environments,
+throttled `last_used_at`) before the handler.
+
+### Restricted credential
+
+The handler sees a caller whose only role is Viewer and whose credential is
+`CredentialIdentity::Restricted` with the token's immutable grant. It is never
+a browser session. Every read that refreshes authority intersects the grant
+with the owner's current state inside its own transaction:
+
+- active owner, and the owner's current Admin role (which skips only the
+  membership side) or current memberships;
+- active environments;
+- the scopes that the representation needs.
+
+The token therefore never gains the owner's Admin bypass, unassigned systems,
+or environments outside the grant, even when the system moves or the owner's
+memberships change between admission and the read. Single-statement list
+reads (`/systems`, `/cves...`) use the effective environments computed at
+admission for that request.
+
+POA&M data follows the full-or-not-found rule of the
+[MCP server](mcp-server.md): when a POA&M linked to a system's CVE rows has a
+current or recorded subject outside the token's environments, the per-system
+CVE routes return 404 for that system, the same response as for a hidden
+system. No partial projection exists.
 
 Every response that the middleware admits or builds carries
 `Cache-Control: no-store`. `last_used_at` is updated at most once every
@@ -100,28 +134,31 @@ log line.
 ## Allow-list
 
 All routes are `GET` under `/api/v1`. A route that is not in this table never
-accepts a token. The authoritative list is `API_TOKEN_ROUTES`.
+accepts a token. The token must hold every listed scope. The authoritative
+list is `API_TOKEN_ROUTES`.
 
-| Route | Scope |
+| Route | Scopes |
 | --- | --- |
 | `/systems`, `/systems/:id` | `systems:read` |
-| `/systems/:id/cves`, `/systems/:id/cve-inventory`, `/systems/:id/cve-inventory-page` | `cves:read` |
+| `/systems/:id/cves`, `/systems/:id/cve-inventory`, `/systems/:id/cve-inventory-page` | `cves:read` and `poams:read` (the rows carry active and historical POA&M summaries) |
 | `/cves`, `/cves/grouped`, `/cves/stats`, `/cves/packages` | `cves:read` |
 | `/cves/inventory/pairs`, `/cves/inventory/groups`, `/cves/inventory/members` | `cves:read` |
 | `/cves/export` | `cves:read` |
-| `/cves/:cve_id`, `/cves/:cve_id/systems`, `/cves/:cve_id/fleet` | `cves:read` |
+| `/cves/:cve_id`, `/cves/:cve_id/systems` | `cves:read` |
 
 Response bodies and query parameters are those of the browser routes; see
 [Systems API](../api/systems-api.md) and
 [Fleet CVE Triage](../api/fleet-cve-triage-api.md). For bulk reads, use
 `/cves/inventory/pairs` (paged with `offset` and `limit` up to 200, with an
-exact `total`) or `/cves/export` (at most 1,000 rows, else 422).
+exact `total`; `next_offset` is `null` on the last page) or `/cves/export`
+(at most 1,000 rows, else 422).
 
 Not accepted, by design: every `POST`, `PUT`, `PATCH` and `DELETE` route
 (including the read-only `POST /cves/export`), token management, Admin, auth
-and preference routes, and the Admin-only CVE dashboard routes
-(`/cves/summary`, `/cves/vulnerabilities`, `/cves/top-systems`,
-`/cves/scan-freshness`).
+and preference routes, the Admin-only CVE dashboard routes (`/cves/summary`,
+`/cves/vulnerabilities`, `/cves/top-systems`, `/cves/scan-freshness`), and
+`/cves/:cve_id/fleet`. The fleet detail service accepts only browser sessions
+and has no restricted projection of its POA&M dispositions and assignees.
 
 ## Scopes
 
@@ -130,9 +167,9 @@ Viewer, Operator and Admin owners, and preselected in the policy.
 
 | Scope | Grants |
 | --- | --- |
-| `cves:read` | The CVE routes and the per-system CVE routes. |
+| `cves:read` | The CVE routes; with `poams:read`, the per-system CVE routes. |
+| `poams:read` | With `cves:read`, the per-system CVE routes. Slice 2 adds the POA&M routes. |
 | `systems:read` | `/systems` and `/systems/:id`. `api` tokens only; MCP tools keep using `cves:read`. |
-| `poams:read` | No REST route yet; slice 2 adds the POA&M routes. |
 
 The policy endpoint `GET /api/v1/user/access-token-policy` returns the `mcp`
 catalog in `scopes` (unchanged for deployed Web UI builds) and the `api`
@@ -142,11 +179,12 @@ catalog in `api_scopes`.
 
 | HTTP | `error` | Cause | Fix |
 | --- | --- | --- | --- |
-| 401 | `unauthorized` | Missing, malformed, unknown, expired or revoked token; an `mcp` token; a session cookie in the same request; a route or method outside the allow-list; owner deactivated; `accessTokens.enable = false`; stale OIDC entitlements of the owner. The response does not say which. | Check the route against the allow-list, send no cookie, and check the token status in Profile > Access Tokens. An OIDC owner signs in again to refresh entitlements. |
-| 403 | `forbidden` | The token does not hold the route's scope. | Create a token with the scope; grants never change. |
-| 404 | `not_found` (JSON) or text, as for the browser route | The resource does not exist or is outside the token's environments. | Check the token's environments and the owner's memberships. |
+| 401 | `unauthorized` | Missing, malformed, unknown, expired or revoked token; an `mcp` token; a session cookie in the same request; a route or method outside the allow-list; owner deactivated; `accessTokens.enable = false`; stale OIDC entitlements of the owner. The response does not say which. | Check the route against the allow-list, send no cookie, and check the token status. An OIDC owner signs in again to refresh entitlements. |
+| 403 | `forbidden` | The token does not hold every scope of the route. | Create a token with the scopes; grants never change. |
+| 404 | `not_found` (JSON) or text, as for the browser route | The resource does not exist or is outside the token's environments, or (per-system CVE routes) a linked POA&M has a subject outside them. | Check the token's environments and the owner's memberships. |
 | 422 | text | `/cves/export` selected more than 1,000 rows. | Narrow the filters or use `/cves/inventory/pairs`. |
 | 429 | `rate_limited` | Four requests of this token are already in flight. | Run requests of one token sequentially or with at most 4 in parallel. |
+| 503 | `timeout` | The request took longer than 30 seconds. | Narrow the request (filters, smaller pages) and retry. |
 
 401 responses carry `WWW-Authenticate: Bearer realm="crystal-forge-api"`.
 
@@ -182,7 +220,7 @@ Run these steps in the browser developer console of a Crystal Forge page:
        audience: "api",
        expires_in_days: 90,
        environment_ids: ["<ENVIRONMENT_ID>"],
-       scopes: ["cves:read", "systems:read"],
+       scopes: ["cves:read", "poams:read", "systems:read"],
      }),
    })).json();
    created.token;
@@ -192,12 +230,25 @@ Run these steps in the browser developer console of a Crystal Forge page:
    integration's secret store. Do not paste it into tickets, chat or source
    files.
 
-Expected result: the token appears in Profile > Access Tokens. A 400 response
-lists field problems in `details.fields`; a 409 response reports the 20-token
-limit, a duplicate name or an OIDC eligibility block.
+Expected result: `created.audience` is `"api"`, and the token appears in
+Profile > Access Tokens. A 400 response lists field problems in
+`details.fields`; a 409 response reports the 20-token limit, a duplicate name
+or an OIDC eligibility block.
 
-Revoke and rotate in Profile > Access Tokens as for any token. Rotation keeps
-the audience and issues a new secret.
+Revoke in Profile > Access Tokens as for any token. Until slice 2 merges, do
+not rotate an `api` token in Profile: the reveal dialog shows MCP connection
+instructions for it. Rotate it in the console instead; the replacement keeps
+the name, audience, scopes and environments, and the old token is revoked:
+
+```js
+const csrf = document.cookie.split("; ")
+  .find((c) => c.startsWith("__Host-cf-csrf="))?.split("=")[1];
+const rotated = await (await fetch("/api/v1/user/access-tokens/<TOKEN_ID>/rotate", {
+  method: "POST",
+  headers: { "x-csrf-token": csrf },
+})).json();
+rotated.token;
+```
 
 ## Use the token
 
@@ -234,7 +285,7 @@ let
     Pages = List.Generate(
         () => Page(0),
         each _ <> null,
-        each if Record.HasFields(_, "next_offset") then Page(_[next_offset]) else null
+        each if _[next_offset] <> null then Page(_[next_offset]) else null
     ),
     Rows = List.Combine(List.Transform(Pages, each _[items]))
 in
@@ -243,8 +294,13 @@ in
 
 ## Security rules
 
+- A token is always `CredentialIdentity::Restricted` with its immutable
+  grant, never a browser session. Handlers pass `AuthenticatedUser::credential`
+  to domain services.
 - A token never acts as Admin, even for an Admin owner. It never sees
   unassigned systems or Admin-only data.
+- Reads that refresh authority recheck the grant inside their transaction.
+- POA&M data is full or not found.
 - A token never reaches a state-changing route.
 - A token never widens: the owner's current role, memberships, active flag and
   OIDC freshness bound every request.
@@ -256,18 +312,30 @@ in
 
 1. Confirm the route is a GET that a Viewer session may call and that its
    response reveals nothing beyond the caller's environments.
-2. Add `(route pattern, scope)` to `API_TOKEN_ROUTES` in
+2. Add `(route pattern, scopes)` to `API_TOKEN_ROUTES` in
    `src/auth/api_token.rs`. The pattern is the exact string in
-   `bin/server.rs`.
+   `bin/server.rs`. List every scope that the response needs; a response
+   with POA&M data needs `poams:read`.
 3. Make the handler resolve its caller through `AuthenticatedUser`: either the
-   `RequireAuth` extractor with a scope resolver that honors
-   `token_environment_ids` (as `CveReadScope::for_user` does), or
-   `rbac::authenticated_reader` with `Option<Extension<ApiTokenActor>>` and
-   `rbac::reader_environment_ids`. A handler that reads memberships by
-   `user_id` in SQL must take the token environment set instead.
-4. Add the path to `openapi/api-token-rest.json` with `x-cf-scope`.
-5. Add an HTTP case to `tests/api_token_rest.rs` and update the allow-list
-   table in this document.
+   `RequireAuth` extractor, or `rbac::authenticated_reader` with
+   `Option<Extension<ApiTokenActor>>`. Then follow every authorization path
+   the handler takes:
+   - Pass `AuthenticatedUser::credential()` to domain services. Never build
+     a `CredentialIdentity::BrowserSession` for a token caller.
+   - A query or lock that rechecks visibility by `user_id` must also take
+     `AuthenticatedUser::token_grant_environment_ids()` and intersect it with
+     the owner state in the same transaction (see
+     `fetch_authorized_system_cve_inventory_tx`).
+   - A single-statement scope resolver may use
+     `AuthenticatedUser::token_environment_ids()` (as
+     `CveReadScope::for_user` does).
+   - A service that requires a browser session (`require_browser_session`)
+     cannot serve the route; leave the route out.
+4. Add the path to `openapi/api-token-rest.json` with `x-cf-scopes`.
+5. `tests/api_token_rest.rs` calls every allow-listed route; mount the new
+   handler in its `router`, extend `concrete_path` if the route needs query
+   parameters, and add a case with an Admin-owned token and data outside the
+   grant. Update the allow-list table in this document.
 
 The unit tests `allow_list_matches_server_routes` and
 `openapi_matches_allow_list` fail when the list, the router and the OpenAPI
@@ -290,7 +358,9 @@ session and answers 403 or 401).
   Expected output ends with `: OK`. The unit test checks route and scope
   agreement, not OpenAPI structure.
 - Database tests: the `api_token_rest`, `access_tokens` and
-  `agent_access_migration_order` targets run in the `database-tests` MR job;
+  `agent_access_migration_order` targets and the library test
+  `queries::cves::tests::authorized_system_inventory_rechecks_the_token_grant`
+  run in the `database-tests` MR job;
   see [verification](../../agents/verification.md#database-test-selections).
 
 ## Troubleshooting
@@ -299,7 +369,9 @@ session and answers 403 or 401).
 | --- | --- |
 | 401 on every route | Does the token start with `cfat_v1_`? Is it an `api` token (`GET /api/v1/user/access-tokens/<TOKEN_ID>` from the owner's browser session returns `audience`)? Is a cookie sent too (browsers and some HTTP clients add one)? Is `accessTokens.enable` true? |
 | 401 on one route only | The route or method is not in the allow-list. |
-| 403 | The token lacks the scope in the allow-list table. |
+| 403 | The token lacks a scope in the allow-list table. Per-system CVE routes need both `cves:read` and `poams:read`. |
+| 404 on a per-system CVE route of a visible system | A POA&M linked to the system has a subject outside the token environments (full or not found). Grant the token those environments, or read `/cves/inventory/pairs` instead. |
+| 503 `timeout` | The request exceeded 30 seconds; narrow it. |
 | Empty lists | The token's environments are inactive or no longer assigned to the owner; token detail in Profile shows granted versus current effective access. |
 | 429 | Reduce parallel requests per token to 4. |
 

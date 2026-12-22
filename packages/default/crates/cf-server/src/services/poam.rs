@@ -8,15 +8,18 @@
 //! Restricted credentials are accepted only by `system_cve_triage_detail`,
 //! `fleet_cve_batch_detail`, `cve_relationships`, and
 //! `cve_relationships_for_rows` (including its transaction helper). Each returns
-//! both CVE and POA&M metadata and requires `mcp`, `cves:read`, and `poams:read`.
-//! `restricted_detail` accepts only restricted credentials, requires `mcp` and
-//! `poams:read`, and returns a complete POA&M only when every subject is in the
+//! both CVE and POA&M metadata and requires audience `mcp` or `api`,
+//! `cves:read`, and `poams:read`. Each endpoint admits only its own audience
+//! before it calls these reads (`/mcp`: `mcp`; REST: `api`).
+//! `restricted_detail` accepts only restricted credentials, requires audience
+//! `mcp` or `api` and `poams:read`, and returns a complete POA&M only when every subject is in the
 //! effective environments.
 //! Other public reads require a browser session until safe MCP projections are
 //! implemented.
 //!
 //! Restricted credentials can mutate only through [`restricted_progress`]
-//! (scope `poams:write`) and [`restricted_verify`] (scope `poams:verify`).
+//! (scope `poams:write`) and [`restricted_verify`] (scope `poams:verify`),
+//! and only with audience `mcp`; an `api` token can never mutate.
 //! Each one revalidates the owner row, the token row, the scope and the owner
 //! roles and memberships in the mutation transaction, never acts as Admin, and
 //! requires every POA&M subject in the effective environments. Their activity
@@ -638,6 +641,25 @@ async fn current_reading_actor_tx(
     current_reading_actor_for_scopes_tx(tx, request_actor, &["cves:read", "poams:read"]).await
 }
 
+/// Returns the audience that a restricted read refresh accepts.
+///
+/// Reads accept both bearer audiences because each endpoint admits only its
+/// own before it calls a service: `/mcp` admits `mcp` and the REST admission
+/// (`auth::api_token`) admits `api`. Every other value maps to `mcp`, which
+/// such a grant does not match, so the refresh fails closed. Mutations never
+/// use this function; they require `mcp`.
+fn restricted_read_audience(
+    credential: &crate::auth::authorization::CredentialIdentity,
+) -> &'static str {
+    use crate::auth::authorization::{API_AUDIENCE, CredentialIdentity, MCP_AUDIENCE};
+    match credential {
+        CredentialIdentity::Restricted(grant) if grant.audience() == Some(API_AUDIENCE) => {
+            API_AUDIENCE
+        }
+        _ => MCP_AUDIENCE,
+    }
+}
+
 // SECURITY: `required_scopes` must list every scope needed by the response
 // that the caller builds with the returned actor. A restricted credential is
 // never refreshed into a browser Admin bypass or a mutating actor.
@@ -674,7 +696,7 @@ async fn current_reading_actor_for_scopes_tx(
     let environment_ids = request_actor
         .credential
         .reading_environments(
-            crate::auth::authorization::MCP_AUDIENCE,
+            restricted_read_audience(&request_actor.credential),
             is_admin,
             environment_ids,
             required_scopes,
@@ -2746,7 +2768,7 @@ pub async fn detail_with_history(
 /// Returns a complete POA&M to a restricted MCP credential, or not found.
 ///
 /// The read reloads the active owner's roles and memberships, intersects them
-/// with the immutable grant (audience `mcp`, unexpired, scope `poams:read`),
+/// with the immutable grant (audience `mcp` or `api`, unexpired, scope `poams:read`),
 /// and keeps only active environments. The POA&M is returned only when every
 /// current context and every current or retired policy and CVE finding subject
 /// is inside that set. No partial or scoped projection exists. The detail is
@@ -5983,7 +6005,7 @@ async fn system_cve_triage_detail_tx(
 /// every current exact affected host in that environment. Legacy, stale,
 /// whitelisted, and no-scan inventory cannot produce this detail.
 ///
-/// Restricted credentials require audience `mcp`, an unexpired grant, and both
+/// Restricted credentials require audience `mcp` or `api`, an unexpired grant, and both
 /// `cves:read` and `poams:read` because the response includes related metadata.
 /// The read reloads the active owner's roles and memberships and intersects
 /// them with the original environment grant; Admin ownership cannot widen it.
@@ -8201,7 +8223,7 @@ async fn batch_visible_inventory_only_tx(
 /// snapshot. Unavailable items carry no tokens, advisory metadata, or scope.
 /// A new or replaced decision requires hydration again before mutation.
 ///
-/// Restricted credentials require audience `mcp`, an unexpired grant, and both
+/// Restricted credentials require audience `mcp` or `api`, an unexpired grant, and both
 /// `cves:read` and `poams:read` because hydration reads related POA&M metadata.
 /// The read reloads the active owner's roles and memberships and intersects
 /// them with the original environment grant; Admin ownership cannot widen it.
@@ -9501,7 +9523,7 @@ async fn triage_system_cves_batch_once(
 /// one repeatable-read transaction. Inaccessible systems return
 /// [`PoamError::NotFound`] before evidence details are loaded.
 ///
-/// Restricted credentials require audience `mcp`, an unexpired grant, and both
+/// Restricted credentials require audience `mcp` or `api`, an unexpired grant, and both
 /// `cves:read` and `poams:read` because the response includes POA&M relationships.
 /// The read reloads the active owner's roles and memberships and intersects
 /// them with the original environment grant; Admin ownership cannot widen it.
@@ -9577,7 +9599,7 @@ pub async fn cve_relationships(
 /// system, CVE, and canonical-package finding identity. At most 1,000 row keys
 /// are accepted in one request.
 ///
-/// Restricted credentials require audience `mcp`, an unexpired grant, and both
+/// Restricted credentials require audience `mcp` or `api`, an unexpired grant, and both
 /// `cves:read` and `poams:read` because the response includes POA&M relationships.
 /// The read reloads the active owner's roles and memberships and intersects
 /// them with the original environment grant; Admin ownership cannot widen it.
@@ -13189,6 +13211,56 @@ pub async fn bundle_rollups(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn restricted_read_refresh_keeps_each_bearer_audience_and_fails_closed() {
+        use crate::auth::authorization::{
+            API_AUDIENCE, CredentialIdentity, MCP_AUDIENCE, RestrictedGrant,
+        };
+        let environment = Uuid::new_v4();
+        let grant = |audience: Option<&str>| {
+            CredentialIdentity::Restricted(RestrictedGrant::new(
+                Uuid::new_v4(),
+                audience.map(str::to_owned),
+                ["cves:read".to_owned(), "poams:read".to_owned()].into(),
+                [environment].into(),
+                Utc::now() + Duration::hours(1),
+            ))
+        };
+        let scopes = &["cves:read", "poams:read"];
+        for audience in [MCP_AUDIENCE, API_AUDIENCE] {
+            let credential = grant(Some(audience));
+            assert_eq!(restricted_read_audience(&credential), audience);
+            // An Admin owner with no memberships still reads only the grant.
+            assert_eq!(
+                credential.reading_environments(
+                    restricted_read_audience(&credential),
+                    true,
+                    Vec::new(),
+                    scopes,
+                    Utc::now(),
+                ),
+                Some(vec![environment])
+            );
+        }
+        for unknown in [None, Some("cli")] {
+            let credential = grant(unknown);
+            assert_eq!(
+                credential.reading_environments(
+                    restricted_read_audience(&credential),
+                    true,
+                    Vec::new(),
+                    scopes,
+                    Utc::now(),
+                ),
+                None
+            );
+        }
+        assert_eq!(
+            restricted_read_audience(&CredentialIdentity::BrowserSession),
+            MCP_AUDIENCE
+        );
+    }
 
     #[sqlx::test(migrations = "./migrations")]
     #[ignore = "requires isolated migration-backed PostgreSQL"]

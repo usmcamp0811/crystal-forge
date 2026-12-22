@@ -76,6 +76,15 @@ impl RestrictedGrant {
         self.audience.as_deref()
     }
 
+    /// Returns the immutable granted environments.
+    ///
+    /// This is the grant only. A read MUST still intersect it with the owner's
+    /// current memberships (unless the owner is Admin) and with active
+    /// environments in its own transaction.
+    pub fn environment_ids(&self) -> &BTreeSet<Uuid> {
+        &self.environment_ids
+    }
+
     /// Reports whether the grant contains every scope in `required`.
     ///
     /// This checks scope names only, for example to filter an MCP tool list.

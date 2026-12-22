@@ -6,336 +6,927 @@
     "description": "GET routes that accept an `api` audience access token (`Authorization: Bearer cfat_v1_...`). Authoritative list: `API_TOKEN_ROUTES` in packages/default/crates/cf-server/src/auth/api_token.rs (this file is packages/default/crates/cf-server/openapi/api-token-rest.json); the unit test `openapi_matches_allow_list` fails when this file and that list disagree. Behavior, scopes and troubleshooting: docs/knowledge/security/api-token-rest-access.md. Response bodies are the same JSON documents that a browser session receives; field-level shapes are documented in docs/knowledge/api/systems-api.md and docs/knowledge/api/fleet-cve-triage-api.md and are not repeated here."
   },
   "servers": [
-    { "url": "https://{host}", "variables": { "host": { "default": "forge.example.com" } } }
+    {
+      "url": "https://{host}",
+      "variables": {
+        "host": {
+          "default": "forge.example.com"
+        }
+      }
+    }
   ],
-  "security": [ { "cfAccessToken": [] } ],
+  "security": [
+    {
+      "cfAccessToken": []
+    }
+  ],
   "paths": {
     "/api/v1/systems": {
       "get": {
         "operationId": "listSystems",
         "summary": "List visible systems",
-        "x-cf-scope": "systems:read",
         "parameters": [
-          { "name": "page", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
-          { "name": "per_page", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
-          { "name": "search", "in": "query", "schema": { "type": "string" } },
-          { "name": "tag", "in": "query", "schema": { "type": "string" } },
-          { "name": "environment", "in": "query", "schema": { "type": "string" } },
-          { "name": "management_mode", "in": "query", "schema": { "type": "string" } },
-          { "name": "health_status", "in": "query", "schema": { "type": "string" } },
-          { "name": "deployment_status", "in": "query", "schema": { "type": "string" } },
-          { "name": "sort_by", "in": "query", "schema": { "type": "string" } },
-          { "name": "sort_order", "in": "query", "schema": { "type": "string", "enum": ["asc", "desc"] } }
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "per_page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          {
+            "name": "search",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "environment",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "management_mode",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "health_status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "deployment_status",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort_by",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "sort_order",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "asc",
+                "desc"
+              ]
+            }
+          }
         ],
         "responses": {
           "200": {
             "description": "One page of systems: `items`, `total`, `page`, `per_page`.",
-            "content": { "application/json": { "schema": { "type": "object", "required": ["items", "total", "page", "per_page"] } } }
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "total",
+                    "page",
+                    "per_page"
+                  ]
+                }
+              }
+            }
           },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-cf-scopes": [
+          "systems:read"
+        ]
       }
     },
     "/api/v1/systems/{id}": {
       "get": {
         "operationId": "getSystem",
         "summary": "Get one visible system",
-        "x-cf-scope": "systems:read",
-        "parameters": [ { "$ref": "#/components/parameters/SystemId" } ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SystemId"
+          }
+        ],
         "responses": {
-          "200": { "description": "System detail.", "content": { "application/json": { "schema": { "type": "object" } } } },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "404": { "$ref": "#/components/responses/NotFound" },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
+          "200": {
+            "description": "System detail.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-cf-scopes": [
+          "systems:read"
+        ]
       }
     },
     "/api/v1/systems/{id}/cves": {
       "get": {
         "operationId": "listSystemCves",
         "summary": "Current exact CVE findings of one system",
-        "x-cf-scope": "cves:read",
-        "parameters": [ { "$ref": "#/components/parameters/SystemId" } ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SystemId"
+          }
+        ],
         "responses": {
-          "200": { "description": "Array of findings.", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "404": { "$ref": "#/components/responses/NotFound" },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
+          "200": {
+            "description": "Array of findings.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "The system does not exist or is outside the token environments, or a POA&M linked to its CVE rows has a subject outside the token environments (full or not found, as for MCP). The cases are indistinguishable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-cf-scopes": [
+          "cves:read",
+          "poams:read"
+        ]
       }
     },
     "/api/v1/systems/{id}/cve-inventory": {
       "get": {
         "operationId": "getSystemCveInventory",
         "summary": "Complete compatibility CVE inventory of one system (at most 1,000 rows)",
-        "x-cf-scope": "cves:read",
-        "parameters": [ { "$ref": "#/components/parameters/SystemId" } ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/SystemId"
+          }
+        ],
         "responses": {
-          "200": { "description": "Inventory document.", "content": { "application/json": { "schema": { "type": "object" } } } },
-          "400": { "description": "The inventory has more than 1,000 rows; use the paged route." },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "404": { "$ref": "#/components/responses/NotFound" },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
+          "200": {
+            "description": "Inventory document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The inventory has more than 1,000 rows; use the paged route."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "The system does not exist or is outside the token environments, or a POA&M linked to its CVE rows has a subject outside the token environments (full or not found, as for MCP). The cases are indistinguishable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-cf-scopes": [
+          "cves:read",
+          "poams:read"
+        ]
       }
     },
     "/api/v1/systems/{id}/cve-inventory-page": {
       "get": {
         "operationId": "getSystemCveInventoryPage",
         "summary": "One page of the CVE inventory of one system",
-        "x-cf-scope": "cves:read",
         "parameters": [
-          { "$ref": "#/components/parameters/SystemId" },
-          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 500, "default": 100 } },
-          { "name": "after", "in": "query", "description": "Opaque cursor from `next_cursor`.", "schema": { "type": "string" } },
-          { "name": "q", "in": "query", "schema": { "type": "string", "maxLength": 200 } },
-          { "name": "severity", "in": "query", "description": "Comma-separated: critical, high, medium, low, unknown.", "schema": { "type": "string" } },
-          { "name": "status", "in": "query", "description": "Comma-separated: open, fix_available.", "schema": { "type": "string" } },
-          { "name": "target", "in": "query", "schema": { "type": "string", "enum": ["current", "retained_generation", "exact_derivation"] } },
-          { "name": "target_id", "in": "query", "schema": { "type": "string" } }
+          {
+            "$ref": "#/components/parameters/SystemId"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Opaque cursor from `next_cursor`.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "severity",
+            "in": "query",
+            "description": "Comma-separated: critical, high, medium, low, unknown.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "status",
+            "in": "query",
+            "description": "Comma-separated: open, fix_available.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "current",
+                "retained_generation",
+                "exact_derivation"
+              ]
+            }
+          },
+          {
+            "name": "target_id",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
         ],
         "responses": {
-          "200": { "description": "Inventory page with `vulnerabilities`, `has_more` and `next_cursor`.", "content": { "application/json": { "schema": { "type": "object" } } } },
-          "400": { "description": "Invalid query or cursor." },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "404": { "$ref": "#/components/responses/NotFound" },
-          "409": { "description": "`inventory_changed`: restart from the first page." },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
+          "200": {
+            "description": "Inventory page with `vulnerabilities`, `has_more` and `next_cursor`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or cursor."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "The system does not exist or is outside the token environments, or a POA&M linked to its CVE rows has a subject outside the token environments (full or not found, as for MCP). The cases are indistinguishable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`inventory_changed`: restart from the first page."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-cf-scopes": [
+          "cves:read",
+          "poams:read"
+        ]
       }
     },
     "/api/v1/cves": {
       "get": {
         "operationId": "listCves",
         "summary": "Fleet CVE/package rows (legacy list, at most 1,000)",
-        "x-cf-scope": "cves:read",
         "parameters": [
-          { "$ref": "#/components/parameters/EnvironmentId" },
-          { "$ref": "#/components/parameters/Severity" },
-          { "$ref": "#/components/parameters/FixStatus" },
-          { "$ref": "#/components/parameters/TriageStatus" },
-          { "$ref": "#/components/parameters/Package" },
-          { "$ref": "#/components/parameters/Search" },
-          { "$ref": "#/components/parameters/Sort" },
-          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 1000, "default": 500 } }
+          {
+            "$ref": "#/components/parameters/EnvironmentId"
+          },
+          {
+            "$ref": "#/components/parameters/Severity"
+          },
+          {
+            "$ref": "#/components/parameters/FixStatus"
+          },
+          {
+            "$ref": "#/components/parameters/TriageStatus"
+          },
+          {
+            "$ref": "#/components/parameters/Package"
+          },
+          {
+            "$ref": "#/components/parameters/Search"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 500
+            }
+          }
         ],
         "responses": {
-          "200": { "description": "Array of CVE/package rows.", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
+          "200": {
+            "description": "Array of CVE/package rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-cf-scopes": [
+          "cves:read"
+        ]
       }
     },
     "/api/v1/cves/grouped": {
       "get": {
         "operationId": "listCvesGroupedByPackage",
         "summary": "Fleet CVE rows grouped by package",
-        "x-cf-scope": "cves:read",
         "parameters": [
-          { "$ref": "#/components/parameters/EnvironmentId" },
-          { "$ref": "#/components/parameters/Severity" },
-          { "$ref": "#/components/parameters/FixStatus" },
-          { "$ref": "#/components/parameters/TriageStatus" },
-          { "$ref": "#/components/parameters/Package" },
-          { "$ref": "#/components/parameters/Search" },
-          { "$ref": "#/components/parameters/Sort" }
+          {
+            "$ref": "#/components/parameters/EnvironmentId"
+          },
+          {
+            "$ref": "#/components/parameters/Severity"
+          },
+          {
+            "$ref": "#/components/parameters/FixStatus"
+          },
+          {
+            "$ref": "#/components/parameters/TriageStatus"
+          },
+          {
+            "$ref": "#/components/parameters/Package"
+          },
+          {
+            "$ref": "#/components/parameters/Search"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
+          }
         ],
         "responses": {
-          "200": { "description": "Array of package groups.", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
+          "200": {
+            "description": "Array of package groups.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-cf-scopes": [
+          "cves:read"
+        ]
       }
     },
     "/api/v1/cves/stats": {
       "get": {
         "operationId": "getCveFleetStats",
         "summary": "Fleet CVE statistics in the token's environments",
-        "x-cf-scope": "cves:read",
         "responses": {
-          "200": { "description": "Statistics document.", "content": { "application/json": { "schema": { "type": "object" } } } },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
+          "200": {
+            "description": "Statistics document.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-cf-scopes": [
+          "cves:read"
+        ]
       }
     },
     "/api/v1/cves/packages": {
       "get": {
         "operationId": "listCvePackageNames",
         "summary": "Package names with CVE findings",
-        "x-cf-scope": "cves:read",
         "responses": {
-          "200": { "description": "Array of package names.", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "string" } } } } },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
+          "200": {
+            "description": "Array of package names.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-cf-scopes": [
+          "cves:read"
+        ]
       }
     },
     "/api/v1/cves/inventory/pairs": {
       "get": {
         "operationId": "listCveInventoryPairs",
         "summary": "Paged CVE/package rows with exact totals (recommended for integrations)",
-        "x-cf-scope": "cves:read",
         "parameters": [
-          { "$ref": "#/components/parameters/EnvironmentId" },
-          { "$ref": "#/components/parameters/Severity" },
-          { "$ref": "#/components/parameters/FixStatus" },
-          { "$ref": "#/components/parameters/TriageStatus" },
-          { "$ref": "#/components/parameters/Package" },
-          { "$ref": "#/components/parameters/Search" },
-          { "$ref": "#/components/parameters/Sort" },
-          { "$ref": "#/components/parameters/Offset" },
-          { "$ref": "#/components/parameters/PageLimit" }
+          {
+            "$ref": "#/components/parameters/EnvironmentId"
+          },
+          {
+            "$ref": "#/components/parameters/Severity"
+          },
+          {
+            "$ref": "#/components/parameters/FixStatus"
+          },
+          {
+            "$ref": "#/components/parameters/TriageStatus"
+          },
+          {
+            "$ref": "#/components/parameters/Package"
+          },
+          {
+            "$ref": "#/components/parameters/Search"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "$ref": "#/components/parameters/PageLimit"
+          }
         ],
         "responses": {
-          "200": { "description": "Page with `items`, `total` and `next_offset` (absent after the last page).", "content": { "application/json": { "schema": { "type": "object" } } } },
-          "400": { "description": "Invalid paging or filter." },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
+          "200": {
+            "description": "Page with `items`, `total` and `next_offset`. `next_offset` is null on the last page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid paging or filter."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-cf-scopes": [
+          "cves:read"
+        ]
       }
     },
     "/api/v1/cves/inventory/groups": {
       "get": {
         "operationId": "listCveInventoryGroups",
         "summary": "Environment or host aggregates",
-        "x-cf-scope": "cves:read",
         "parameters": [
-          { "$ref": "#/components/parameters/GroupBy" },
-          { "$ref": "#/components/parameters/EnvironmentId" },
-          { "$ref": "#/components/parameters/Severity" },
-          { "$ref": "#/components/parameters/FixStatus" },
-          { "$ref": "#/components/parameters/TriageStatus" },
-          { "$ref": "#/components/parameters/Package" },
-          { "$ref": "#/components/parameters/Search" },
-          { "$ref": "#/components/parameters/Offset" },
-          { "$ref": "#/components/parameters/PageLimit" }
+          {
+            "$ref": "#/components/parameters/GroupBy"
+          },
+          {
+            "$ref": "#/components/parameters/EnvironmentId"
+          },
+          {
+            "$ref": "#/components/parameters/Severity"
+          },
+          {
+            "$ref": "#/components/parameters/FixStatus"
+          },
+          {
+            "$ref": "#/components/parameters/TriageStatus"
+          },
+          {
+            "$ref": "#/components/parameters/Package"
+          },
+          {
+            "$ref": "#/components/parameters/Search"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "$ref": "#/components/parameters/PageLimit"
+          }
         ],
         "responses": {
-          "200": { "description": "Page of groups.", "content": { "application/json": { "schema": { "type": "object" } } } },
-          "400": { "description": "Invalid paging or filter." },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
+          "200": {
+            "description": "Page of groups with `total` and `next_offset`; `next_offset` is null on the last page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid paging or filter."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-cf-scopes": [
+          "cves:read"
+        ]
       }
     },
     "/api/v1/cves/inventory/members": {
       "get": {
         "operationId": "listCveInventoryMembers",
         "summary": "Exact CVE/package/system membership of one group",
-        "x-cf-scope": "cves:read",
         "parameters": [
-          { "$ref": "#/components/parameters/GroupBy" },
-          { "name": "group_id", "in": "query", "description": "Environment or system UUID. Required for host groups.", "schema": { "type": "string", "format": "uuid" } },
-          { "$ref": "#/components/parameters/EnvironmentId" },
-          { "$ref": "#/components/parameters/Severity" },
-          { "$ref": "#/components/parameters/FixStatus" },
-          { "$ref": "#/components/parameters/TriageStatus" },
-          { "$ref": "#/components/parameters/Package" },
-          { "$ref": "#/components/parameters/Search" },
-          { "$ref": "#/components/parameters/Offset" },
-          { "$ref": "#/components/parameters/PageLimit" }
+          {
+            "$ref": "#/components/parameters/GroupBy"
+          },
+          {
+            "name": "group_id",
+            "in": "query",
+            "description": "Environment or system UUID. Required for host groups.",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/EnvironmentId"
+          },
+          {
+            "$ref": "#/components/parameters/Severity"
+          },
+          {
+            "$ref": "#/components/parameters/FixStatus"
+          },
+          {
+            "$ref": "#/components/parameters/TriageStatus"
+          },
+          {
+            "$ref": "#/components/parameters/Package"
+          },
+          {
+            "$ref": "#/components/parameters/Search"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "$ref": "#/components/parameters/PageLimit"
+          }
         ],
         "responses": {
-          "200": { "description": "Page of members.", "content": { "application/json": { "schema": { "type": "object" } } } },
-          "400": { "description": "Invalid paging or filter." },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
+          "200": {
+            "description": "Page of members with `total` and `next_offset`; `next_offset` is null on the last page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid paging or filter."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-cf-scopes": [
+          "cves:read"
+        ]
       }
     },
     "/api/v1/cves/export": {
       "get": {
         "operationId": "exportCves",
         "summary": "Export the filtered CVE/package rows (at most 1,000)",
-        "x-cf-scope": "cves:read",
         "parameters": [
-          { "name": "format", "in": "query", "schema": { "type": "string", "enum": ["csv", "excel", "oscal-json", "oscal-xml"], "default": "csv" } },
-          { "$ref": "#/components/parameters/EnvironmentId" },
-          { "$ref": "#/components/parameters/Severity" },
-          { "$ref": "#/components/parameters/FixStatus" },
-          { "$ref": "#/components/parameters/TriageStatus" },
-          { "$ref": "#/components/parameters/Package" },
-          { "$ref": "#/components/parameters/Search" },
-          { "$ref": "#/components/parameters/Sort" }
+          {
+            "name": "format",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "csv",
+                "excel",
+                "oscal-json",
+                "oscal-xml"
+              ],
+              "default": "csv"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/EnvironmentId"
+          },
+          {
+            "$ref": "#/components/parameters/Severity"
+          },
+          {
+            "$ref": "#/components/parameters/FixStatus"
+          },
+          {
+            "$ref": "#/components/parameters/TriageStatus"
+          },
+          {
+            "$ref": "#/components/parameters/Package"
+          },
+          {
+            "$ref": "#/components/parameters/Search"
+          },
+          {
+            "$ref": "#/components/parameters/Sort"
+          }
         ],
         "responses": {
           "200": {
             "description": "Export document.",
             "content": {
-              "text/csv": { "schema": { "type": "string" } },
-              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": { "schema": { "type": "string", "contentEncoding": "binary" } },
-              "application/json": { "schema": { "type": "object" } },
-              "application/xml": { "schema": { "type": "string" } }
+              "text/csv": {
+                "schema": {
+                  "type": "string"
+                }
+              },
+              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": {
+                "schema": {
+                  "type": "string",
+                  "contentEncoding": "binary"
+                }
+              },
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              },
+              "application/xml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
             }
           },
-          "400": { "description": "Unknown format." },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "422": { "description": "More than 1,000 rows; narrow the filters." },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
+          "400": {
+            "description": "Unknown format."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "422": {
+            "description": "More than 1,000 rows; narrow the filters."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-cf-scopes": [
+          "cves:read"
+        ]
       }
     },
     "/api/v1/cves/{cve_id}": {
       "get": {
         "operationId": "getCve",
         "summary": "CVE detail (first visible package row)",
-        "x-cf-scope": "cves:read",
-        "parameters": [ { "$ref": "#/components/parameters/CveId" } ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/CveId"
+          }
+        ],
         "responses": {
-          "200": { "description": "CVE detail.", "content": { "application/json": { "schema": { "type": "object" } } } },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "404": { "description": "The CVE is absent or not visible." },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
+          "200": {
+            "description": "CVE detail.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "The CVE is absent or not visible."
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-cf-scopes": [
+          "cves:read"
+        ]
       }
     },
     "/api/v1/cves/{cve_id}/systems": {
       "get": {
         "operationId": "listCveSystems",
         "summary": "Systems affected by one CVE",
-        "x-cf-scope": "cves:read",
-        "parameters": [ { "$ref": "#/components/parameters/CveId" } ],
-        "responses": {
-          "200": { "description": "Array of affected systems.", "content": { "application/json": { "schema": { "type": "array", "items": { "type": "object" } } } } },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
-      }
-    },
-    "/api/v1/cves/{cve_id}/fleet": {
-      "get": {
-        "operationId": "getCveFleetDetail",
-        "summary": "Affected environments and dispositions of one CVE and package",
-        "x-cf-scope": "cves:read",
         "parameters": [
-          { "$ref": "#/components/parameters/CveId" },
-          { "name": "package", "in": "query", "required": true, "schema": { "type": "string" } }
+          {
+            "$ref": "#/components/parameters/CveId"
+          }
         ],
         "responses": {
-          "200": { "description": "Fleet detail.", "content": { "application/json": { "schema": { "type": "object" } } } },
-          "400": { "description": "Invalid CVE identity or query." },
-          "401": { "$ref": "#/components/responses/Unauthorized" },
-          "403": { "$ref": "#/components/responses/Forbidden" },
-          "404": { "description": "No visible finding." },
-          "429": { "$ref": "#/components/responses/RateLimited" }
-        }
+          "200": {
+            "description": "Array of affected systems.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        },
+        "x-cf-scopes": [
+          "cves:read"
+        ]
       }
     }
   },
@@ -349,45 +940,173 @@
       }
     },
     "parameters": {
-      "SystemId": { "name": "id", "in": "path", "required": true, "schema": { "type": "string", "format": "uuid" } },
-      "CveId": { "name": "cve_id", "in": "path", "required": true, "schema": { "type": "string", "pattern": "^CVE-[0-9]{4}-[0-9]{4,}$" } },
-      "EnvironmentId": { "name": "environment_id", "in": "query", "description": "One UUID or a comma-separated list. Intersected with the token's environments; never widens them.", "schema": { "type": "string" } },
-      "Severity": { "name": "severity", "in": "query", "description": "One value or a comma-separated list.", "schema": { "type": "string" } },
-      "FixStatus": { "name": "fix_status", "in": "query", "description": "One value or a comma-separated list.", "schema": { "type": "string" } },
-      "TriageStatus": { "name": "triage_status", "in": "query", "description": "One value or a comma-separated list.", "schema": { "type": "string" } },
-      "Package": { "name": "package", "in": "query", "schema": { "type": "string" } },
-      "Search": { "name": "search", "in": "query", "schema": { "type": "string" } },
-      "Sort": { "name": "sort", "in": "query", "schema": { "type": "string" } },
-      "Offset": { "name": "offset", "in": "query", "schema": { "type": "integer", "minimum": 0, "default": 0 } },
-      "PageLimit": { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 200, "default": 100 } },
-      "GroupBy": { "name": "group_by", "in": "query", "required": true, "schema": { "type": "string", "enum": ["environment", "host"] } }
+      "SystemId": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "CveId": {
+        "name": "cve_id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "pattern": "^CVE-[0-9]{4}-[0-9]{4,}$"
+        }
+      },
+      "EnvironmentId": {
+        "name": "environment_id",
+        "in": "query",
+        "description": "One UUID or a comma-separated list. Intersected with the token's environments; never widens them.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Severity": {
+        "name": "severity",
+        "in": "query",
+        "description": "One value or a comma-separated list.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "FixStatus": {
+        "name": "fix_status",
+        "in": "query",
+        "description": "One value or a comma-separated list.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "TriageStatus": {
+        "name": "triage_status",
+        "in": "query",
+        "description": "One value or a comma-separated list.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Package": {
+        "name": "package",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Search": {
+        "name": "search",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Sort": {
+        "name": "sort",
+        "in": "query",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Offset": {
+        "name": "offset",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0
+        }
+      },
+      "PageLimit": {
+        "name": "limit",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 100
+        }
+      },
+      "GroupBy": {
+        "name": "group_by",
+        "in": "query",
+        "required": true,
+        "schema": {
+          "type": "string",
+          "enum": [
+            "environment",
+            "host"
+          ]
+        }
+      }
     },
     "responses": {
       "Unauthorized": {
         "description": "Missing, malformed, unknown, expired, revoked or wrong-audience token; a session cookie in the same request; or a route outside the allow-list. The response does not say which.",
-        "headers": { "WWW-Authenticate": { "schema": { "type": "string", "const": "Bearer realm=\"crystal-forge-api\"" } } },
-        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+        "headers": {
+          "WWW-Authenticate": {
+            "schema": {
+              "type": "string",
+              "const": "Bearer realm=\"crystal-forge-api\""
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       },
       "Forbidden": {
-        "description": "The token does not grant the route's scope.",
-        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+        "description": "The token does not grant every scope that the route requires (see x-cf-scopes).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       },
       "NotFound": {
         "description": "The resource does not exist or is outside the token's environments. The two cases are indistinguishable.",
-        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       },
       "RateLimited": {
         "description": "Four requests of this token are already in flight.",
-        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
       }
     },
     "schemas": {
       "Error": {
         "type": "object",
-        "required": ["error", "message"],
+        "required": [
+          "error",
+          "message"
+        ],
         "properties": {
-          "error": { "type": "string" },
-          "message": { "type": "string" }
+          "error": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
         }
       }
     }

@@ -493,10 +493,12 @@ pub struct BundleVersionQuery {
 /// Returns the same 404 for missing and inaccessible targets. Returns 500 on
 /// transaction or lock-query failure. Dropping a failed guard rolls it back.
 ///
-/// `token_environments` is `Some` only for an `api` access token caller
-/// (`AuthenticatedUser::token_environment_ids`). It replaces the membership
-/// read: the token's effective environments were fixed at admission, so no
-/// membership row is locked for that caller.
+/// `token_environments` is `Some` only for an `api` access token caller and
+/// holds the token's immutable grant
+/// (`AuthenticatedUser::token_grant_environment_ids`). The transaction then
+/// intersects it with the owner's current Admin role or memberships (locked
+/// `FOR SHARE`) and with active environments. `role` must be the caller's
+/// Viewer role, never Admin, for a token caller.
 pub(super) async fn lock_receiver_read_scope<'p>(
     pool: &'p PgPool,
     user_id: Uuid,
@@ -573,16 +575,45 @@ async fn lock_receiver_read_scope_in_tx<'a>(
     // CONCURRENCY: FOR SHARE blocks membership deletion and reassignment, and
     // blocks system moves/deletion (FOR KEY SHARE would permit environment
     // updates). Keep these locks while this transaction assembles the body.
+    let memberships: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT environment_id FROM user_environment_memberships
+         WHERE user_id=$1 ORDER BY environment_id FOR SHARE",
+    )
+    .bind(user_id)
+    .fetch_all(&mut *tx)
+    .await
+    .map_err(|_| internal_error("Failed to lock environment memberships"))?;
     let environments: Vec<Uuid> = match token_environments {
-        Some(ids) => ids.iter().copied().collect(),
-        None => sqlx::query_scalar(
-            "SELECT environment_id FROM user_environment_memberships
-             WHERE user_id=$1 ORDER BY environment_id FOR SHARE",
-        )
-        .bind(user_id)
-        .fetch_all(&mut *tx)
-        .await
-        .map_err(|_| internal_error("Failed to lock environment memberships"))?,
+        None => memberships,
+        // SECURITY: An `api` token reads the grant intersected with the
+        // owner's current state in this snapshot: active owner, current
+        // Admin role (which skips only the membership side) or memberships,
+        // and active environments. The grant is never widened.
+        Some(grant) => {
+            let grant: Vec<Uuid> = grant.iter().copied().collect();
+            let owner_is_admin: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM users u
+                   JOIN user_role_assignments a ON a.user_id=u.id
+                   WHERE u.id=$1 AND u.is_active AND a.role='admin')",
+            )
+            .bind(user_id)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|_| internal_error("Failed to lock environment memberships"))?;
+            let active: Vec<Uuid> = sqlx::query_scalar(
+                "SELECT id FROM environments
+                 WHERE id=ANY($1) AND COALESCE(is_active,false)
+                 ORDER BY id FOR SHARE",
+            )
+            .bind(&grant)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|_| internal_error("Failed to lock environment memberships"))?;
+            active
+                .into_iter()
+                .filter(|id| owner_is_admin || memberships.contains(id))
+                .collect()
+        }
     };
     let system_ids = if let Some(environment) = environment {
         if !role.can_access_system_environment(environment, &environments.iter().copied().collect())
