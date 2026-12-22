@@ -1,9 +1,12 @@
 ---
 id: TASK-534.10
 title: 'M5: read-only api audience access tokens for allow-listed REST GET routes'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-22T16:13:55Z'
+updated_date: '2026-12-22T16:16:21Z'
+field_updated_at:
+  status: '2026-12-22T16:16:21.284Z'
 labels:
   - security
   - agent-access
