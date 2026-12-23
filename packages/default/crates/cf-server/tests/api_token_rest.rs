@@ -644,6 +644,106 @@ async fn restricted_token_never_inherits_the_owner_poam_authority(pool: PgPool) 
     }
 }
 
+/// Second review P0.1: a granted environment that becomes inactive grants
+/// nothing in the POA&M refresh either. The token is granted A and B; a
+/// POA&M spans both. Once B is inactive, the plan has a subject outside the
+/// effective set, so the read of host A is full or not found.
+#[sqlx::test]
+async fn deactivated_granted_environment_grants_no_poam_access(pool: PgPool) {
+    let fleet = fleet(&pool).await;
+    let (creator, _) = user(&pool, AuthRole::Admin, &[]).await;
+    let creator = browser_admin(creator);
+    let (owner, _) = user(&pool, AuthRole::Operator, &[fleet.env_a, fleet.env_b]).await;
+    let token = issue(
+        &pool,
+        owner,
+        "api",
+        ALL_API_SCOPES,
+        &[fleet.env_a, fleet.env_b],
+    )
+    .await;
+    let (shared, revision) = create_poam(&pool, &creator, &fleet.observations_a[1]).await;
+    poam_service::link_cve_finding(
+        &pool,
+        &creator,
+        shared,
+        AddCveFindingRequest {
+            revision,
+            observation: fleet.observations_b[1].clone(),
+        },
+        &SystemClock,
+    )
+    .await
+    .expect("link second environment");
+    let server = start(&pool).await;
+
+    for path in system_cve_paths(fleet.host_a.system_id) {
+        let reply = server.bearer(&path, &token.secret).await;
+        assert_eq!(reply.status, 200, "{path}: {}", reply.text);
+        assert!(reply.text.contains(&shared.to_string()), "{path}");
+    }
+    sqlx::query("UPDATE environments SET is_active = false WHERE id = $1")
+        .bind(fleet.env_b)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for path in system_cve_paths(fleet.host_a.system_id) {
+        let reply = server.bearer(&path, &token.secret).await;
+        assert_eq!(reply.status, 404, "{path}: {}", reply.text);
+        assert!(!reply.text.contains(&shared.to_string()), "{path}");
+    }
+}
+
+/// Second review P1.3: a retired (historical) subject in another environment
+/// also denies the restricted read, although the history page and the
+/// visibility filter would otherwise drop the plan.
+#[sqlx::test]
+async fn historical_subject_outside_the_grant_denies_the_read(pool: PgPool) {
+    let fleet = fleet(&pool).await;
+    let (creator, _) = user(&pool, AuthRole::Admin, &[]).await;
+    let creator = browser_admin(creator);
+    let (owner, owner_session) = user(&pool, AuthRole::Operator, &[fleet.env_a, fleet.env_b]).await;
+    let token = issue(&pool, owner, "api", ALL_API_SCOPES, &[fleet.env_a]).await;
+    let (plan, revision) = create_poam(&pool, &creator, &fleet.observations_a[0]).await;
+    let linked = poam_service::link_cve_finding(
+        &pool,
+        &creator,
+        plan,
+        AddCveFindingRequest {
+            revision,
+            observation: fleet.observations_b[0].clone(),
+        },
+        &SystemClock,
+    )
+    .await
+    .expect("link second environment");
+    let hidden_finding = linked
+        .cve_findings
+        .iter()
+        .find(|finding| finding.system_id == fleet.host_b.system_id)
+        .expect("linked finding in environment B")
+        .id;
+    poam_service::unlink_cve_finding(
+        &pool,
+        &creator,
+        plan,
+        hidden_finding,
+        linked.poam.revision,
+        &SystemClock,
+    )
+    .await
+    .expect("retire the environment B link");
+    let server = start(&pool).await;
+
+    for path in system_cve_paths(fleet.host_a.system_id) {
+        let reply = server.bearer(&path, &token.secret).await;
+        assert_eq!(reply.status, 404, "{path}: {}", reply.text);
+        assert!(!reply.text.contains(&plan.to_string()), "{path}");
+        let session = server.session(&path, &owner_session).await;
+        assert_eq!(session.status, 200, "{path}: {}", session.text);
+    }
+}
+
 /// Review P1.1: per-system CVE routes return POA&M data and need poams:read.
 #[sqlx::test]
 async fn system_cve_routes_require_poams_read(pool: PgPool) {
@@ -915,6 +1015,50 @@ async fn fifth_concurrent_request_is_rate_limited(pool: PgPool) {
         server.bearer("/api/v1/cves", &token.secret).await.status,
         200
     );
+}
+
+/// Second review P1.1: rejected credentials leave no per-token concurrency
+/// state, so unauthenticated requests cannot grow it. Well-formed tokens with
+/// unknown ids, a revoked token and an `mcp` token are rejected without an
+/// entry; an admitted token gets one.
+#[sqlx::test]
+async fn rejected_credentials_leave_no_concurrency_state(pool: PgPool) {
+    let granted = environment(&pool).await;
+    let (owner, _) = user(&pool, AuthRole::Viewer, &[granted]).await;
+    let revoked = issue(&pool, owner, "api", &["cves:read"], &[granted]).await;
+    service::revoke(&pool, owner, revoked.id)
+        .await
+        .expect("revoke token");
+    let wrong_audience = issue(&pool, owner, "mcp", &["cves:read"], &[granted]).await;
+    let admitted = issue(&pool, owner, "api", &["cves:read"], &[granted]).await;
+    let server = start(&pool).await;
+
+    let mut rejected = Vec::new();
+    for _ in 0..50 {
+        let id = Uuid::new_v4();
+        let presented = format!("cfat_v1_{}_{}", id.simple(), "A".repeat(43));
+        assert_unauthorized(&server.bearer("/api/v1/cves", &presented).await, &presented);
+        rejected.push(id);
+    }
+    for token in [&revoked, &wrong_audience] {
+        assert_unauthorized(
+            &server.bearer("/api/v1/cves", &token.secret).await,
+            &token.secret,
+        );
+        rejected.push(token.id);
+    }
+    for id in rejected {
+        assert!(
+            !mcp::concurrency_entry_exists(id),
+            "a rejected credential created concurrency state"
+        );
+    }
+
+    assert_eq!(
+        server.bearer("/api/v1/cves", &admitted.secret).await.status,
+        200
+    );
+    assert!(mcp::concurrency_entry_exists(admitted.id));
 }
 
 /// AC2: issuing over HTTP needs the browser session and the CSRF pair; the

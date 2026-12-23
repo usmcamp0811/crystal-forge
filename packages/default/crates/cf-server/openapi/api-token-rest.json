@@ -1083,7 +1083,7 @@
         }
       },
       "RateLimited": {
-        "description": "Four requests of this token are already in flight.",
+        "description": "Four requests of this token are already in flight, or the server is already validating 32 tokens. Retry later; run at most four requests per token in parallel.",
         "content": {
           "application/json": {
             "schema": {

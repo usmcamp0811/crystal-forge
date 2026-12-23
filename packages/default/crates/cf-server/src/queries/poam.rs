@@ -264,6 +264,32 @@ pub async fn cve_finding_poam_summaries(
     Ok(summaries)
 }
 
+/// Returns every POA&M related to the exact CVE findings, sorted.
+///
+/// Includes all statuses and both active and retired links, with no
+/// visibility filter and no history page. Restricted readers check this set
+/// before [`cve_finding_poam_summaries_tx`] filters by visibility and pages
+/// history, so a hidden plan cannot be dropped silently.
+///
+/// # Errors
+///
+/// Returns an error when PostgreSQL cannot execute the query.
+pub(crate) async fn cve_finding_related_poam_ids_tx(
+    tx: &mut Transaction<'_, Postgres>,
+    finding_ids: &[Uuid],
+) -> Result<Vec<Uuid>> {
+    if finding_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    Ok(sqlx::query_scalar(
+        "SELECT DISTINCT poam_id FROM poam_cve_finding_links
+         WHERE cve_finding_id=ANY($1) ORDER BY poam_id",
+    )
+    .bind(finding_ids)
+    .fetch_all(&mut **tx)
+    .await?)
+}
+
 /// Loads exact-CVE POA&M summaries inside the caller's transaction.
 ///
 /// # Errors

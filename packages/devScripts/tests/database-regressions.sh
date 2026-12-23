@@ -965,7 +965,8 @@ TOML
       handlers::api::compliance::tests::receiver_security::receiver_scope_rechecks_revocations_moves_unscoped_and_deleted_hosts \
       handlers::api::compliance::tests::receiver_security::receiver_scope_preserves_empty_revisions_and_legacy_system_rollups \
       handlers::api::compliance::tests::receiver_security::single_receiver_guard_blocks_revocation_and_move_until_materialized \
-      handlers::api::compliance::tests::receiver_security::bundle_receiver_guard_bounds_candidates_and_blocks_scope_writes
+      handlers::api::compliance::tests::receiver_security::bundle_receiver_guard_bounds_candidates_and_blocks_scope_writes \
+      handlers::api::compliance::tests::receiver_security::token_scope_guard_rechecks_owner_and_grant_after_admission
     do
       runExactCacheRegression "$testName" --ignored
     done

@@ -704,6 +704,21 @@ async fn current_reading_actor_for_scopes_tx(
         )
         .ok_or(PoamError::Forbidden)?;
     let browser = request_actor.credential.is_browser_session();
+    // SECURITY: A deactivated environment grants a restricted credential
+    // nothing, in this snapshot, even when the grant and the owner still name
+    // it. NULL `is_active` counts as inactive, as in token admission. Browser
+    // reads are unchanged.
+    let environment_ids = if browser {
+        environment_ids
+    } else {
+        sqlx::query_scalar::<_, Uuid>(
+            "SELECT id FROM environments
+             WHERE id=ANY($1) AND COALESCE(is_active,false) ORDER BY id",
+        )
+        .bind(&environment_ids)
+        .fetch_all(&mut **tx)
+        .await?
+    };
     Ok(PoamActor {
         credential: request_actor.credential.clone(),
         user_id: request_actor.user_id,
@@ -9763,6 +9778,15 @@ async fn hydrate_cve_relationships_tx(
     .fetch_all(&mut **tx)
     .await?;
     let finding_ids = finding_rows.iter().map(|row| row.0).collect::<Vec<_>>();
+    // SECURITY: A restricted reader checks every related plan, current and
+    // historical, before the summary query drops plans it cannot see and
+    // before history paging. Any plan with a subject outside the effective
+    // environments denies the whole read (full or not found). Browser
+    // sessions keep the filtered summaries.
+    if !actor.credential.is_browser_session() {
+        let related = poam::cve_finding_related_poam_ids_tx(tx, &finding_ids).await?;
+        require_restricted_poam_visibility_tx(tx, actor, &related).await?;
+    }
     let summaries = poam::cve_finding_poam_summaries_tx(
         tx,
         &finding_ids,

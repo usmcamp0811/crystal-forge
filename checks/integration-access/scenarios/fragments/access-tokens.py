@@ -538,3 +538,79 @@ with case("access-token-admin-audit-log-lists-created-rotated-and-revoked"):
         expect(all(e["action"] == action for e in page["items"]), action + " filter")
         expect(all(s not in json.dumps(page) for s in at_secrets.values()), "audit API omits every secret")
     receipt("accessTokens.audit.adminLog", {"created": 3, "rotated": 1, "revoked": 1})
+
+
+# REST `api` audience tokens (TASK-534.10.1), on the deployed server with the
+# real router and admission middleware. Authority: the M5 REST amendment of
+# CF-AGENT-ACCESS-001 and the allow-list in docs/knowledge/security/
+# api-token-rest-access.md. This case runs last, so the earlier exact token
+# counts and audit targets are unchanged.
+
+
+def at_bearer_request(method, path, secret, jar=None):
+    """Sends one request with a bearer header (and a cookie jar if given).
+
+    The header travels by file so the secret is not in the logged command.
+    Returns (status, lowercased response headers, response text).
+    """
+    _vm_write(controller, "/tmp/cf-it/bearer-header", "authorization: Bearer %s\n" % secret)
+    cookie = ("-b /tmp/cf-it/jar-%s.txt " % jar) if jar else ""
+    status = controller.succeed(
+        "curl -sS -X " + method + " -o /tmp/cf-it/bearer-body -D /tmp/cf-it/bearer-headers "
+        "-w '%{http_code}' -H @/tmp/cf-it/bearer-header " + cookie
+        + "http://localhost:3000" + path
+    )
+    headers = controller.succeed("cat /tmp/cf-it/bearer-headers").lower()
+    text = controller.succeed("cat /tmp/cf-it/bearer-body")
+    controller.succeed("rm -f /tmp/cf-it/bearer-header")
+    return int(status.strip()), headers, text
+
+
+with case("api-token-reads-rest-allow-list-on-the-deployed-server"):
+    before_counts = at_counts()
+    status, created = http(
+        controller, "POST", "/api/v1/user/access-tokens",
+        {"name": at_facts["restToken"], "audience": "api",
+         "expires_in_days": at_facts["lifetimeDays"], "environment_ids": [at_env_id],
+         "scopes": at_facts["restScopes"]},
+        session=at_jar("operator"), csrf=True)
+    expect_equal(status, 201, "Operator creates an api token")
+    expect_equal(created["audience"], "api", "created token audience")
+    expect_equal(sorted(created["scopes"]), sorted(at_facts["restScopes"]), "created token scopes")
+    rest_secret = created["token"]
+    at_assert_secret_format(rest_secret, "api token")
+    rest_id = created["id"]
+    expect_equal(at_counts(), at_counts_plus(before_counts, tokens=1, scopes=3, environments=1, audit=1),
+                 "one api token with three scopes and one environment")
+
+    # Allow-listed reads equal the Viewer session that holds the same environment.
+    for path in ("/api/v1/systems", "/api/v1/cves", "/api/v1/cves/stats", "/api/v1/cves/packages"):
+        status, headers, text = at_bearer_request("GET", path, rest_secret)
+        expect_equal(status, 200, "api token reads " + path)
+        expect("cache-control: no-store" in headers, path + " is not cacheable")
+        session_status, session_body = http(controller, "GET", path, session=at_jar("viewer"))
+        expect_equal(session_status, 200, "Viewer session reads " + path)
+        expect_equal(json.loads(text), session_body, path + " equals the Viewer session response")
+
+    # Rejections: management API, a write, a cookie next to the token.
+    for method, path, jar, what in (
+        ("GET", "/api/v1/user/access-tokens", None, "token management"),
+        ("POST", "/api/v1/cves/export", None, "a write method"),
+        ("GET", "/api/v1/cves/:cve_id/fleet".replace(":cve_id", "CVE-2099-0001"), None, "the fleet route"),
+        ("GET", "/api/v1/cves", at_jar("operator"), "a session cookie next to the token"),
+    ):
+        status, headers, text = at_bearer_request(method, path, rest_secret, jar=jar)
+        expect_equal(status, 401, what + " rejects the api token")
+        expect('www-authenticate: bearer realm="crystal-forge-api"' in headers, what + " challenge")
+        expect(rest_secret not in text, what + " response omits the secret")
+
+    rows = [r for r in at_rows("operator") if r["id"] == rest_id]
+    expect_equal(len(rows), 1, "persisted api token row")
+    expect_equal({k: rows[0][k] for k in ("audience", "never_used", "hash_hex")},
+                 {"audience": "api", "never_used": False,
+                  "hash_hex": hashlib.sha256(rest_secret.encode()).hexdigest()},
+                 "api audience, last_used_at written, only the hash stored")
+    expect_equal(at_secret_hits(rest_secret),
+                 {"tokens": 0, "scopes": 0, "environments": 0, "audit": 0},
+                 "the api token secret is stored nowhere")
+    receipt("accessTokens.rest.allowList", {"reads": 4, "rejections": 4})

@@ -15,14 +15,17 @@
 //!    [`API_TOKEN_ROUTES`]: 401.
 //! 3. The header is not exactly one well-formed `Bearer` token with a
 //!    parseable token id: 401. No database work happens before this point.
-//! 4. Four requests with the same token id are already in flight: 429. The
-//!    permit is taken before any database work, so a burst of requests for
-//!    one token cannot reach the database more than four at a time.
+//! 4. [`MAX_PENDING_ADMISSIONS`] token validations are already running in
+//!    the process: 429. This global bound limits the database work that
+//!    unauthenticated requests can cause and allocates nothing per token id.
 //! 5. [`validate_presented_token`] rejects the token, or its audience is not
 //!    [`API_AUDIENCE`]: 401. An `mcp` token never reads REST data.
 //! 6. The token does not grant every scope of the route: 403.
+//! 7. Four requests of the same token are already in flight: 429. Per-token
+//!    concurrency state is created only for a validated token, so its size is
+//!    bounded by the issued tokens and invalid credentials never grow it.
 //!
-//! Steps 5 and 6 and the handler run under one [`REQUEST_TIMEOUT`] deadline;
+//! Steps 5 to 7 and the handler run under one [`REQUEST_TIMEOUT`] deadline;
 //! on expiry the request is cancelled (open transactions roll back) and the
 //! response is 503.
 //!
@@ -51,7 +54,10 @@
 //! file disagree.
 
 use std::collections::BTreeSet;
+use std::sync::{Arc, LazyLock};
 use std::time::Duration;
+
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use axum::{
     Json,
@@ -111,6 +117,20 @@ pub const API_TOKEN_ROUTES: [(&str, &[&str]); 15] = [
 /// Upper bound on one admitted request, from token validation to the
 /// response. The same value as the MCP endpoint.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Maximum token validations that run at the same time in this process,
+/// before any credential is authenticated.
+///
+/// Each validation runs about six short statements. The bound keeps a flood
+/// of unauthenticated requests from occupying more than this many database
+/// connections; the server pool default is larger. A request over the bound
+/// fails at once with 429 and never waits.
+pub const MAX_PENDING_ADMISSIONS: usize = 32;
+
+/// Process-wide permits for [`MAX_PENDING_ADMISSIONS`]. One fixed semaphore:
+/// its memory does not depend on the presented credentials.
+static PENDING_ADMISSIONS: LazyLock<Arc<Semaphore>> =
+    LazyLock::new(|| Arc::new(Semaphore::new(MAX_PENDING_ADMISSIONS)));
 
 /// Realm in the `WWW-Authenticate` challenge of a 401 response.
 const WWW_AUTHENTICATE: &str = "Bearer realm=\"crystal-forge-api\"";
@@ -206,19 +226,19 @@ pub async fn admission(State(state): State<CFState>, request: Request, next: Nex
         return unauthorized();
     };
     let presented = presented.to_owned();
-    // CONCURRENCY: The permit is taken before any database work and lives
-    // until the handler has built the response. A request over the limit
-    // fails at once and never waits.
-    let Some(_permit) = crate::mcp::try_acquire(token_id) else {
+    // CONCURRENCY: The global permit is taken before any database work and
+    // is released once the token is validated. A request over the bound fails
+    // at once and never waits.
+    let Ok(pending) = Arc::clone(&PENDING_ADMISSIONS).try_acquire_owned() else {
         return error(
             StatusCode::TOO_MANY_REQUESTS,
             "rate_limited",
-            "Too many concurrent requests for this token",
+            "Too many pending authentications",
         );
     };
     match tokio::time::timeout(
         REQUEST_TIMEOUT,
-        admit_and_run(&state, presented, scopes, request, next),
+        admit_and_run(&state, presented, scopes, pending, request, next),
     )
     .await
     {
@@ -234,12 +254,14 @@ pub async fn admission(State(state): State<CFState>, request: Request, next: Nex
     }
 }
 
-/// Validates the token and runs the handler; steps 5 and 6 of the module
-/// documentation.
+/// Validates the token and runs the handler; steps 5 to 7 of the module
+/// documentation. `pending` is the global admission permit; it is released
+/// before the handler runs.
 async fn admit_and_run(
     state: &CFState,
     presented: String,
     scopes: &'static [&'static str],
+    pending: OwnedSemaphorePermit,
     mut request: Request,
     next: Next,
 ) -> Response {
@@ -283,6 +305,17 @@ async fn admit_and_run(
             );
         }
     };
+    // CONCURRENCY: Per-token state exists only for this validated token. The
+    // permit lives until the handler has built the response; a request over
+    // the limit fails at once and never waits.
+    let Some(_permit) = crate::mcp::try_acquire(token_id) else {
+        return error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Too many concurrent requests for this token",
+        );
+    };
+    drop(pending);
     // `last_used_at` is informational and never part of an authorization
     // decision, so a failed write does not fail the request.
     if let Err(err) = touch_last_used(

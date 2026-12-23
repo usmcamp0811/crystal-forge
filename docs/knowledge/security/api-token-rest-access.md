@@ -83,18 +83,24 @@ flowchart TD
   C -- no --> U
   C -- yes --> D{One well-formed Bearer token with a parseable id?}
   D -- no --> U
-  D -- yes --> H{Fewer than 4 requests of this token id in flight?}
-  H -- no --> R[429 rate_limited]
-  H -- yes --> V{validate_presented_token admits it and audience is api?}
+  D -- yes --> P{Fewer than 32 validations pending in the process?}
+  P -- no --> R[429 rate_limited]
+  P -- yes --> V{validate_presented_token admits it and audience is api?}
   V -- no --> U
   V -- yes --> F{Token grants every scope of the route?}
   F -- no --> G[403 forbidden]
-  F -- yes --> I[Handler runs with the restricted credential]
+  F -- yes --> H{Fewer than 4 requests of this token in flight?}
+  H -- no --> R
+  H -- yes --> I[Handler runs with the restricted credential]
 ```
 
-No database work happens before the concurrency permit, so a burst of
-requests for one token reaches the database at most four at a time.
-Validation, the scope check and the handler run under one 30-second deadline
+No database work happens before a process-wide admission permit
+(`MAX_PENDING_ADMISSIONS`, 32). It bounds the database work that
+unauthenticated requests can cause and allocates nothing per credential.
+Per-token concurrency state (four requests) is created only for a token that
+passed validation, so its size is bounded by the issued tokens; rejected
+credentials never add to it. Validation, the scope check, the per-token
+permit and the handler run under one 30-second deadline
 (`REQUEST_TIMEOUT`, the same as MCP); on expiry the request is cancelled,
 open transactions roll back, and the response is 503 `timeout`. A normal
 admitted request runs about seven admission statements (token, OIDC identity,
@@ -110,7 +116,7 @@ with the owner's current state inside its own transaction:
 
 - active owner, and the owner's current Admin role (which skips only the
   membership side) or current memberships;
-- active environments;
+- active environments (also inside the POA&M read refresh);
 - the scopes that the representation needs.
 
 The token therefore never gains the owner's Admin bypass, unassigned systems,
@@ -120,10 +126,18 @@ reads (`/systems`, `/cves...`) use the effective environments computed at
 admission for that request.
 
 POA&M data follows the full-or-not-found rule of the
-[MCP server](mcp-server.md): when a POA&M linked to a system's CVE rows has a
-current or recorded subject outside the token's environments, the per-system
-CVE routes return 404 for that system, the same response as for a hidden
-system. No partial projection exists.
+[MCP server](mcp-server.md): when any POA&M linked to a system's CVE rows,
+active or historical (completed plans and retired links included), has a
+current or recorded subject outside the token's effective environments, the
+per-system CVE routes return 404 for that system, the same response as for a
+hidden system. The check runs on every related plan before visibility
+filtering and history paging. No partial projection exists.
+
+This is the one intended difference from session parity: a browser session
+with the same environments receives the system with that POA&M omitted from
+its summaries, while the token receives 404. Every other response equals
+the session response for a non-Admin user that holds exactly the token's
+effective environments.
 
 Every response that the middleware admits or builds carries
 `Cache-Control: no-store`. `last_used_at` is updated at most once every
@@ -347,8 +361,10 @@ session and answers 403 or 401).
 - Unit tests (farm): `nix build .#packages.x86_64-linux.default.cf-server-core-drv --no-link`
   runs the `cf-server` library tests in its check phase, including the
   allow-list and OpenAPI checks.
-- OpenAPI structure (run from the repository root; downloads the validator
-  from the binary cache):
+- OpenAPI structure: the `cf-server-core-drv` `postCheck` runs
+  `openapi-spec-validator` on the contract, so the farm build above fails on
+  an invalid file. To run it alone (from the repository root; downloads the
+  validator from the binary cache):
 
   ```sh
   nix shell nixpkgs#python3Packages.openapi-spec-validator -c \
@@ -357,6 +373,10 @@ session and answers 403 or 401).
 
   Expected output ends with `: OK`. The unit test checks route and scope
   agreement, not OpenAPI structure.
+- End to end: the Access integration scenario case
+  `api-token-reads-rest-allow-list-on-the-deployed-server`
+  (`checks/integration-access/scenarios/fragments/access-tokens.py`) creates
+  an `api` token on the deployed server and reads REST routes with it.
 - Database tests: the `api_token_rest`, `access_tokens` and
   `agent_access_migration_order` targets and the library test
   `queries::cves::tests::authorized_system_inventory_rechecks_the_token_grant`

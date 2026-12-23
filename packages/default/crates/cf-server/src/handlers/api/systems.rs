@@ -1501,8 +1501,11 @@ pub async fn get_system_cves(
     {
         Ok(value) => value,
         // A restricted caller gets the same 404 as for a hidden system when a
-        // linked POA&M has a subject outside its grant (full or not found).
-        Err(poam_service::PoamError::NotFound) => return not_found(),
+        // linked POA&M has a subject outside its grant (full or not found) or
+        // when the owner lost its authority after admission (Forbidden).
+        Err(poam_service::PoamError::NotFound | poam_service::PoamError::Forbidden) => {
+            return not_found();
+        }
         Err(_) => return internal_error("Failed to load CVE remediation context"),
     };
 
@@ -1644,8 +1647,11 @@ pub async fn get_system_cve_inventory(
         {
             Ok(value) => value,
             // A restricted caller gets the same 404 as for a hidden system when a
-            // linked POA&M has a subject outside its grant (full or not found).
-            Err(poam_service::PoamError::NotFound) => return not_found(),
+            // linked POA&M has a subject outside its grant (full or not found) or
+            // when the owner lost its authority after admission (Forbidden).
+            Err(poam_service::PoamError::NotFound | poam_service::PoamError::Forbidden) => {
+                return not_found();
+            }
             Err(_) => return internal_error("Failed to load CVE remediation context"),
         }
     };
@@ -1797,8 +1803,11 @@ pub async fn get_system_cve_inventory_page(
         {
             Ok(value) => value,
             // A restricted caller gets the same 404 as for a hidden system when a
-            // linked POA&M has a subject outside its grant (full or not found).
-            Err(poam_service::PoamError::NotFound) => return not_found(),
+            // linked POA&M has a subject outside its grant (full or not found) or
+            // when the owner lost its authority after admission (Forbidden).
+            Err(poam_service::PoamError::NotFound | poam_service::PoamError::Forbidden) => {
+                return not_found();
+            }
             Err(_) => return internal_error("Failed to load CVE remediation context"),
         }
     };

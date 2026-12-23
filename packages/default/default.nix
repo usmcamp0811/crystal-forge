@@ -367,6 +367,13 @@ let
         (set -euo pipefail
           ${import ./crates/cf-config/test-support/ca-bundle/compatibility.nix { inherit pkgs lib; }}
         )
+        # TASK-534.10.1: structural OpenAPI 3.1 validation of the published
+        # api-token REST contract. The unit test `openapi_matches_allow_list`
+        # checks route and scope agreement with the allow-list.
+        (set -euo pipefail
+          ${pkgs.python3Packages.openapi-spec-validator}/bin/openapi-spec-validator \
+            crates/cf-server/openapi/api-token-rest.json
+        )
         (set -euo pipefail
           export NIX_TEST_BIN="${evaluatorNix}/bin/nix"
           cargo test --offline --locked --package cf-config --lib \

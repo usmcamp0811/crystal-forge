@@ -229,6 +229,9 @@ in
         viewerToken = "cf-it-viewer-api-token";
         deniedToken = "cf-it-denied-token";
         browserToken = "cf-it-browser-token";
+        # TASK-534.10.1: REST `api` audience token and its read scopes.
+        restToken = "cf-it-rest-api-token";
+        restScopes = ["cves:read" "poams:read" "systems:read"];
         lifetimeDays = 30;
         readScopes = ["cves:read" "poams:read" "provenance:read"];
         # TASK-534.5 released the write scopes for Operator and Admin owners;

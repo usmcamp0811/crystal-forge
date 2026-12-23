@@ -572,6 +572,42 @@ async fn lock_receiver_read_scope_in_tx<'a>(
     } else {
         None
     };
+    // SECURITY: An `api` token reads the grant intersected with the owner's
+    // current state in this snapshot: active owner with a current read role,
+    // current Admin role (which skips only the membership side) or
+    // memberships, and active environments. The grant is never widened. This
+    // is the same rule as
+    // `queries::cves::fetch_authorized_system_cve_inventory_tx`.
+    //
+    // CONCURRENCY: For a token caller the owner row is locked `FOR SHARE`
+    // before the memberships, the order that role and membership writers and
+    // the access-token service use, so a deactivation or role change commits
+    // before or after this read, never during it.
+    let token_owner = match token_environments {
+        None => None,
+        Some(_) => {
+            let (can_read, is_admin): (bool, bool) = sqlx::query_as(
+                "SELECT COALESCE(u.is_active,false) AND EXISTS(
+                          SELECT 1 FROM user_role_assignments a
+                          WHERE a.user_id=u.id AND a.role IN ('viewer','operator','admin')),
+                        COALESCE(u.is_active,false) AND EXISTS(
+                          SELECT 1 FROM user_role_assignments a
+                          WHERE a.user_id=u.id AND a.role='admin')
+                 FROM users u WHERE u.id=$1 FOR SHARE",
+            )
+            .bind(user_id)
+            .fetch_optional(&mut *tx)
+            .await
+            .map_err(|_| internal_error("Failed to lock token owner"))?
+            .unwrap_or((false, false));
+            // A disabled or roleless owner reads nothing, even when
+            // memberships remain.
+            if !can_read {
+                return Err(not_found());
+            }
+            Some(is_admin)
+        }
+    };
     // CONCURRENCY: FOR SHARE blocks membership deletion and reassignment, and
     // blocks system moves/deletion (FOR KEY SHARE would permit environment
     // updates). Keep these locks while this transaction assembles the body.
@@ -583,23 +619,9 @@ async fn lock_receiver_read_scope_in_tx<'a>(
     .fetch_all(&mut *tx)
     .await
     .map_err(|_| internal_error("Failed to lock environment memberships"))?;
-    let environments: Vec<Uuid> = match token_environments {
-        None => memberships,
-        // SECURITY: An `api` token reads the grant intersected with the
-        // owner's current state in this snapshot: active owner, current
-        // Admin role (which skips only the membership side) or memberships,
-        // and active environments. The grant is never widened.
-        Some(grant) => {
+    let environments: Vec<Uuid> = match (token_environments, token_owner) {
+        (Some(grant), Some(owner_is_admin)) => {
             let grant: Vec<Uuid> = grant.iter().copied().collect();
-            let owner_is_admin: bool = sqlx::query_scalar(
-                "SELECT EXISTS(SELECT 1 FROM users u
-                   JOIN user_role_assignments a ON a.user_id=u.id
-                   WHERE u.id=$1 AND u.is_active AND a.role='admin')",
-            )
-            .bind(user_id)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|_| internal_error("Failed to lock environment memberships"))?;
             let active: Vec<Uuid> = sqlx::query_scalar(
                 "SELECT id FROM environments
                  WHERE id=ANY($1) AND COALESCE(is_active,false)
@@ -614,6 +636,7 @@ async fn lock_receiver_read_scope_in_tx<'a>(
                 .filter(|id| owner_is_admin || memberships.contains(id))
                 .collect()
         }
+        _ => memberships,
     };
     let system_ids = if let Some(environment) = environment {
         if !role.can_access_system_environment(environment, &environments.iter().copied().collect())

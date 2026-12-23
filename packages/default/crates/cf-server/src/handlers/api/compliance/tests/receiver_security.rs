@@ -1013,3 +1013,85 @@ async fn bundle_receiver_guard_bounds_candidates_and_blocks_scope_writes(pool: P
             .is_empty()
     );
 }
+
+/// TASK-534.10.1 (second review P1.2): for an `api` token caller the system
+/// detail guard rechecks the owner (active, current read role, Admin or
+/// membership) and the grant (active granted environments) inside its own
+/// transaction, so changes after admission deny the read.
+#[sqlx::test(migrations = "./migrations")]
+#[ignore = "requires isolated migration-backed PostgreSQL"]
+async fn token_scope_guard_rechecks_owner_and_grant_after_admission(pool: PgPool) {
+    let f = fixture(&pool).await;
+    let viewer = f.users[0];
+    let granted: std::collections::BTreeSet<Uuid> = [f.environments[0]].into();
+    let other: std::collections::BTreeSet<Uuid> = [f.environments[1]].into();
+    let read = |user: Uuid, host: Uuid, grant: std::collections::BTreeSet<Uuid>| {
+        let pool = pool.clone();
+        async move {
+            match lock_receiver_read_scope(
+                &pool,
+                user,
+                crate::auth::models::Role::Viewer,
+                Some(host),
+                Some(&grant),
+            )
+            .await
+            {
+                Ok((guard, _)) => {
+                    guard.rollback().await.unwrap();
+                    true
+                }
+                Err(response) => {
+                    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+                    false
+                }
+            }
+        }
+    };
+
+    assert!(read(viewer, f.hosts[0], granted.clone()).await);
+    // The grant never widens the owner's memberships.
+    assert!(!read(viewer, f.hosts[1], other.clone()).await);
+    // A granted host outside the grant stays hidden.
+    assert!(!read(viewer, f.hosts[1], granted.clone()).await);
+
+    // Owner deactivated after admission.
+    sqlx::query("UPDATE users SET is_active=false WHERE id=$1")
+        .bind(viewer)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(!read(viewer, f.hosts[0], granted.clone()).await);
+    sqlx::query("UPDATE users SET is_active=true WHERE id=$1")
+        .bind(viewer)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(read(viewer, f.hosts[0], granted.clone()).await);
+
+    // Granted environment deactivated after admission.
+    sqlx::query("UPDATE environments SET is_active=false WHERE id=$1")
+        .bind(f.environments[0])
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(!read(viewer, f.hosts[0], granted.clone()).await);
+    sqlx::query("UPDATE environments SET is_active=true WHERE id=$1")
+        .bind(f.environments[0])
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Every role removed after admission; the membership remains.
+    sqlx::query("DELETE FROM user_role_assignments WHERE user_id=$1")
+        .bind(viewer)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(!read(viewer, f.hosts[0], granted.clone()).await);
+
+    // An Admin owner skips only the membership side: the grant still bounds it.
+    let (admin, _) = session_token_for_role(&pool, AuthRole::Admin).await;
+    assert!(read(admin, f.hosts[0], granted.clone()).await);
+    assert!(!read(admin, f.hosts[1], granted).await);
+}

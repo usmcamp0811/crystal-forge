@@ -3726,6 +3726,20 @@ mod tests {
             .execute(&pool)
             .await
             .expect("environment deactivation should persist");
+        assert!(!read(admin, Some(grant.clone())).await);
+
+        // Every role of the owner removed after admission.
+        sqlx::query("UPDATE environments SET is_active=true WHERE id=$1")
+            .bind(granted)
+            .execute(&pool)
+            .await
+            .expect("environment reactivation should persist");
+        assert!(read(admin, Some(grant.clone())).await);
+        sqlx::query("DELETE FROM user_role_assignments WHERE user_id=$1")
+            .bind(admin)
+            .execute(&pool)
+            .await
+            .expect("role removal should persist");
         assert!(!read(admin, Some(grant)).await);
     }
 
