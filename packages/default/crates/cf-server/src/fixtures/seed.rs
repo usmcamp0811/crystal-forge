@@ -3,7 +3,9 @@
 //! Reads `crystal-forge.fixtures.json` and inserts data into the
 //! normal application tables (`environments`, `flakes`, `systems`,
 //! `system_states`, `agent_heartbeats`, `cves`, `deployment_policies`,
-//! `builders`, `build_jobs`, etc.).
+//! `builders`, `build_jobs`, exact CVE scans, CVE POA&Ms, etc.). The order
+//! and the per-section rules are in
+//! `docs/knowledge/testing/fixture-seeding.md`.
 //!
 //! After seeding, the regular server handlers query the database and
 //! return genuine API responses — no middleware interception needed.
@@ -45,6 +47,9 @@ struct FixtureRoot {
     scanning: serde_json::Value,
     admin: FixtureAdmin,
     hardening: Vec<FixtureHardening>,
+    /// Development-only POA&Ms; see [`seed_poams`].
+    #[serde(default)]
+    poams: Vec<FixturePoam>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -140,6 +145,8 @@ struct FixtureSystem {
     generation: Option<i32>,
     nixos_version: Option<String>,
     kernel: Option<String>,
+    /// The fixture JSON spells this key `storePath`.
+    #[serde(alias = "storePath")]
     store_path: Option<String>,
     target_store_path: Option<String>,
     uptime: Option<String>,
@@ -304,6 +311,28 @@ struct FixtureCveItem {
     justification: Option<String>,
     justified_by: Option<String>,
     justified_at: Option<String>,
+}
+
+// ---------------------------------------------------------------------------
+// POA&Ms
+// ---------------------------------------------------------------------------
+
+/// One CVE POA&M for the development preview. The seeder creates it through
+/// the POA&M service, so it carries the same links, activity and audit rows
+/// as a POA&M created in the UI.
+#[derive(Debug, Deserialize)]
+struct FixturePoam {
+    /// Stable fixture id, used only in log and error messages.
+    id: String,
+    /// CVE id from `cves.list`; its `pkg` is the finding's package.
+    cve: String,
+    /// Fixture system ids (`sys-*`). Each must be in the CVE's `affected`
+    /// list. The first one creates the POA&M; the others are linked to it.
+    systems: Vec<String>,
+    title: String,
+    plan: String,
+    owner: String,
+    risk: crate::models::poam::PoamRisk,
 }
 
 // ---------------------------------------------------------------------------
@@ -481,6 +510,12 @@ pub async fn seed_from_fixture(pool: &PgPool, path: &Path) -> Result<()> {
     // visible pollutes light-mode screenshots with a dark overlay. In a
     // preseeded fixture/demo state the onboarding flow is already "done".
     dismiss_onboarding_for_all_users(pool).await?;
+
+    // Exact CVE evidence and POA&Ms run last: they need systems, states,
+    // CVEs and users, and an error here leaves every earlier step in place.
+    let observations =
+        seed_cve_evidence(pool, &fixture.cves, &fixture.systems, &system_ids).await?;
+    seed_poams(pool, &fixture.poams, &fixture.admin, &observations).await?;
 
     tracing::info!("Fixture seeding complete");
     Ok(())
@@ -1180,10 +1215,10 @@ async fn seed_system_states(
             INSERT INTO system_states
                 (hostname, store_path, change_reason, os, kernel, memory_gb, uptime_secs,
                  cpu_brand, cpu_cores, primary_ip_address, nixos_version,
-                 timestamp, generation)
+                 timestamp, generation, generation_matches_current_store_path)
             VALUES ($1, $2, 'state_delta', 'nixos', $3, $4, $5,
                     $6, 4, $7, $8,
-                    $9, $10)
+                    $9, $10, $10 IS NOT NULL)
             RETURNING id
             "#,
         )
@@ -1380,6 +1415,331 @@ async fn seed_cves(
         .with_context(|| format!("Failed to seed CVE '{}'", cve.id))?;
     }
 
+    Ok(())
+}
+
+// ---------------------------------------------------------------------------
+// Seed: exact CVE evidence and POA&Ms
+// ---------------------------------------------------------------------------
+
+/// Scanner name of fixture scans. A completed scan with this name on a
+/// system's fixture derivation means its evidence is already seeded.
+const FIXTURE_SCANNER: &str = "crystal-forge-fixture";
+
+/// Seeded occurrences, keyed by fixture system id and CVE id.
+type FixtureObservations = HashMap<(String, String), crate::models::poam::CveObservationReference>;
+
+/// Returns a stable fixture package derivation path for `package`. The hash
+/// part is the package name in hex, padded to the 32 characters of a store
+/// hash; it only has to be stable and unique per package.
+fn fixture_package_drv(package: &str) -> String {
+    let hex: String = package.bytes().map(|byte| format!("{byte:02x}")).collect();
+    format!("/nix/store/{:0<32.32}-{package}.drv", hex)
+}
+
+/// Seeds Current exact CVE evidence for every system named in a CVE's
+/// `affected` list, so the CVE views, `/systems/:id/cve-inventory` and the
+/// POA&M service see findings.
+///
+/// For each such system: a commit (the system's `commit` hash) on its flake,
+/// a completed `nixos` derivation whose store path is the system's
+/// `storePath`, and one completed schema-1 scan with an observation per
+/// affected CVE (package `pkg`, version `fixture`). `seed_system_states` has
+/// already recorded that store path with a matching generation, which makes
+/// the scan Current (`view_current_cve_authority`).
+///
+/// Sealed observations are immutable, so a system whose fixture scan exists
+/// is not scanned again; the returned references are recomputed from the
+/// fixture. A system without `storePath` or `generation` is skipped with a
+/// warning.
+async fn seed_cve_evidence(
+    pool: &PgPool,
+    cves: &FixtureCves,
+    systems: &[FixtureSystem],
+    system_ids: &SystemIdMap,
+) -> Result<FixtureObservations> {
+    let mut findings_by_system: HashMap<&str, Vec<(&str, &str)>> = HashMap::new();
+    for cve in &cves.list {
+        let Some(package) = cve.pkg.as_deref() else {
+            continue;
+        };
+        for system in cve.affected.iter().flatten() {
+            findings_by_system
+                .entry(system.as_str())
+                .or_default()
+                .push((cve.id.as_str(), package));
+        }
+    }
+
+    let mut observations = FixtureObservations::new();
+    let mut scanned = 0usize;
+    for sys in systems {
+        let Some(findings) = findings_by_system.get(sys.id.as_str()) else {
+            continue;
+        };
+        let (Some(system_id), Some(store_path), Some(_)) = (
+            system_ids.get(&sys.id),
+            sys.store_path.as_deref(),
+            sys.generation,
+        ) else {
+            tracing::warn!(
+                "Skipping CVE evidence for fixture system '{}': it needs a seeded system, storePath and generation",
+                sys.hostname
+            );
+            continue;
+        };
+
+        let mut tx = pool.begin().await?;
+        let flake_id: Option<i32> =
+            sqlx::query_scalar("SELECT flake_id FROM systems WHERE id = $1")
+                .bind(system_id)
+                .fetch_one(&mut *tx)
+                .await?;
+        let Some(flake_id) = flake_id else {
+            tracing::warn!(
+                "Skipping CVE evidence for fixture system '{}': it has no flake",
+                sys.hostname
+            );
+            continue;
+        };
+        let commit_hash = sys.commit.as_deref().unwrap_or("fixture");
+        sqlx::query(
+            r#"
+            INSERT INTO commits (flake_id, git_commit_hash, commit_timestamp, message, author)
+            VALUES ($1, $2, NOW() - INTERVAL '1 day', $3, 'fixture')
+            ON CONFLICT (flake_id, git_commit_hash) DO NOTHING
+            "#,
+        )
+        .bind(flake_id)
+        .bind(commit_hash)
+        .bind(sys.commit_message.as_deref().unwrap_or("Fixture commit"))
+        .execute(&mut *tx)
+        .await?;
+        let commit_id: i32 = sqlx::query_scalar(
+            "SELECT id FROM commits WHERE flake_id = $1 AND git_commit_hash = $2",
+        )
+        .bind(flake_id)
+        .bind(commit_hash)
+        .fetch_one(&mut *tx)
+        .await?;
+
+        let existing: Option<(i32, Option<String>)> = sqlx::query_as(
+            "SELECT id, store_path FROM derivations \
+             WHERE commit_id = $1 AND derivation_name = $2 AND derivation_type = 'nixos'",
+        )
+        .bind(commit_id)
+        .bind(&sys.hostname)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let derivation_id = match existing {
+            Some((id, Some(path))) if path == store_path => id,
+            Some((_, path)) => anyhow::bail!(
+                "fixture system '{}': derivation for commit {commit_hash} has store path {path:?}, expected {store_path}",
+                sys.hostname
+            ),
+            None => sqlx::query_scalar(
+                r#"
+                INSERT INTO derivations
+                    (commit_id, derivation_type, derivation_name, derivation_path,
+                     status_id, completed_at, store_path)
+                VALUES ($1, 'nixos', $2, $3, 10, NOW(), $4)
+                RETURNING id
+                "#,
+            )
+            .bind(commit_id)
+            .bind(&sys.hostname)
+            .bind(format!("{store_path}.drv"))
+            .bind(store_path)
+            .fetch_one(&mut *tx)
+            .await
+            .with_context(|| format!("Failed to seed derivation for '{}'", sys.hostname))?,
+        };
+
+        let scan_id: Option<Uuid> = sqlx::query_scalar(
+            "SELECT id FROM cve_scans WHERE derivation_id = $1 AND scanner_name = $2 \
+             AND status = 'completed' AND evidence_schema_version = 1",
+        )
+        .bind(derivation_id)
+        .bind(FIXTURE_SCANNER)
+        .fetch_optional(&mut *tx)
+        .await?;
+        let scan_id = match scan_id {
+            Some(id) => id,
+            None => {
+                // Observations can only be added while the scan is in progress;
+                // sealing it makes them immutable evidence.
+                let id = Uuid::new_v4();
+                sqlx::query(
+                    "INSERT INTO cve_scans (id, derivation_id, scanner_name, status) \
+                     VALUES ($1, $2, $3, 'in_progress')",
+                )
+                .bind(id)
+                .bind(derivation_id)
+                .bind(FIXTURE_SCANNER)
+                .execute(&mut *tx)
+                .await?;
+                for (cve_id, package) in findings {
+                    sqlx::query(
+                        r#"
+                        INSERT INTO cve_scan_vulnerability_observations
+                            (scan_id, canonical_cve_id, canonical_package_name,
+                             observed_package_name, observed_package_version,
+                             observed_derivation_path, is_whitelisted, detection_method)
+                        VALUES ($1, $2, $3, $3, 'fixture', $4, FALSE, 'fixture')
+                        ON CONFLICT DO NOTHING
+                        "#,
+                    )
+                    .bind(id)
+                    .bind(cve_id)
+                    .bind(package)
+                    .bind(fixture_package_drv(package))
+                    .execute(&mut *tx)
+                    .await
+                    .with_context(|| {
+                        format!("Failed to seed {cve_id} observation for '{}'", sys.hostname)
+                    })?;
+                }
+                sqlx::query(
+                    "UPDATE cve_scans SET status = 'completed', completed_at = NOW(), \
+                     evidence_schema_version = 1 WHERE id = $1",
+                )
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+                scanned += 1;
+                id
+            }
+        };
+        tx.commit().await?;
+
+        for (cve_id, package) in findings {
+            observations.insert(
+                (sys.id.clone(), (*cve_id).to_string()),
+                crate::models::poam::CveObservationReference {
+                    system_id,
+                    scan_id,
+                    occurrence_derivation_path: fixture_package_drv(package),
+                    canonical_cve_id: (*cve_id).to_string(),
+                    canonical_package_name: (*package).to_string(),
+                },
+            );
+        }
+    }
+
+    tracing::info!(
+        "Seeded CVE evidence: {} new fixture scans, {} occurrences",
+        scanned,
+        observations.len()
+    );
+    Ok(observations)
+}
+
+/// Creates the fixture POA&Ms through the POA&M service, acting as the first
+/// `admin` user of `admin.users`.
+///
+/// A POA&M whose title already exists is skipped, so restarts do not add
+/// copies. A POA&M that names a system without a seeded observation of its
+/// CVE fails the seed with that system in the error.
+async fn seed_poams(
+    pool: &PgPool,
+    poams: &[FixturePoam],
+    admin: &FixtureAdmin,
+    observations: &FixtureObservations,
+) -> Result<()> {
+    use crate::auth::authorization::CredentialIdentity;
+    use crate::models::poam::{AddCveFindingRequest, CreateCvePoamRequest};
+    use crate::services::poam::{self as poam_service, PoamActor, SystemClock};
+
+    if poams.is_empty() {
+        return Ok(());
+    }
+    let owner = admin
+        .users
+        .iter()
+        .find(|user| user.role.as_deref() == Some("admin"))
+        .context("fixture POA&Ms need an admin user in admin.users")?;
+    let user_id: Uuid = sqlx::query_scalar("SELECT id FROM users WHERE email = $1")
+        .bind(&owner.email)
+        .fetch_one(pool)
+        .await
+        .with_context(|| format!("fixture admin '{}' was not seeded", owner.email))?;
+    let actor = PoamActor {
+        credential: CredentialIdentity::BrowserSession,
+        user_id,
+        identifier: owner.email.clone(),
+        is_admin: true,
+        can_mutate: true,
+        environment_ids: Vec::new(),
+        request_origin: None,
+    };
+    let service_error =
+        |poam: &FixturePoam, error| anyhow::anyhow!("fixture POA&M '{}': {error:?}", poam.id);
+
+    let mut created = 0usize;
+    for poam in poams {
+        let exists: bool =
+            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM poams WHERE title = $1)")
+                .bind(&poam.title)
+                .fetch_one(pool)
+                .await?;
+        if exists {
+            continue;
+        }
+        let mut subjects = Vec::with_capacity(poam.systems.len());
+        for system in &poam.systems {
+            let observation = observations
+                .get(&(system.clone(), poam.cve.clone()))
+                .with_context(|| {
+                    format!(
+                        "fixture POA&M '{}': system '{system}' has no seeded observation of {}",
+                        poam.id, poam.cve
+                    )
+                })?;
+            subjects.push(observation.clone());
+        }
+        let Some((first, rest)) = subjects.split_first() else {
+            anyhow::bail!("fixture POA&M '{}' names no systems", poam.id);
+        };
+
+        let detail = poam_service::create_cve(
+            pool,
+            &actor,
+            CreateCvePoamRequest {
+                observation: first.clone(),
+                title: poam.title.clone(),
+                plan: poam.plan.clone(),
+                owner: poam.owner.clone(),
+                assignee: None,
+                target_date: None,
+                risk: poam.risk,
+                default_milestones: false,
+                assignment_version_ids: Vec::new(),
+            },
+            &SystemClock,
+        )
+        .await
+        .map_err(|error| service_error(poam, error))?;
+        let mut revision = detail.poam.revision;
+        for observation in rest {
+            revision = poam_service::link_cve_finding(
+                pool,
+                &actor,
+                detail.poam.id,
+                AddCveFindingRequest {
+                    revision,
+                    observation: observation.clone(),
+                },
+                &SystemClock,
+            )
+            .await
+            .map_err(|error| service_error(poam, error))?
+            .poam
+            .revision;
+        }
+        created += 1;
+    }
+
+    tracing::info!("Seeded {} fixture POA&Ms", created);
     Ok(())
 }
 
@@ -1608,6 +1968,61 @@ mod tests {
             !first_system.environment.is_empty(),
             "System should have environment"
         );
+        assert!(
+            fixture.systems.iter().all(|sys| sys.store_path.is_some()),
+            "Every system should carry its storePath"
+        );
+        for poam in &fixture.poams {
+            let cve = fixture
+                .cves
+                .list
+                .iter()
+                .find(|cve| cve.id == poam.cve)
+                .expect("POA&M CVE is in cves.list");
+            for system in &poam.systems {
+                assert!(
+                    cve.affected.iter().flatten().any(|id| id == system),
+                    "{}: {system} is not affected by {}",
+                    poam.id,
+                    poam.cve
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn fixture_system_reads_camel_case_store_path_and_poams_parse() {
+        let system: FixtureSystem = serde_json::from_value(serde_json::json!({
+            "id": "sys-1", "hostname": "h", "environment": "staging",
+            "storePath": "/nix/store/abc-nixos-system-h"
+        }))
+        .expect("system parses");
+        assert_eq!(
+            system.store_path.as_deref(),
+            Some("/nix/store/abc-nixos-system-h")
+        );
+
+        let poam: FixturePoam = serde_json::from_value(serde_json::json!({
+            "id": "poam-fx", "cve": "CVE-2026-0001", "systems": ["sys-1"],
+            "title": "t", "plan": "p", "owner": "o", "risk": "medium"
+        }))
+        .expect("POA&M parses");
+        assert_eq!(poam.risk, crate::models::poam::PoamRisk::Medium);
+    }
+
+    #[test]
+    fn fixture_package_drv_is_a_stable_store_path_per_package() {
+        assert_eq!(
+            fixture_package_drv("redis"),
+            "/nix/store/72656469730000000000000000000000-redis.drv"
+        );
+        let long = fixture_package_drv("linux-kernel-with-a-long-name");
+        let hash = long
+            .strip_prefix("/nix/store/")
+            .and_then(|rest| rest.split('-').next())
+            .expect("store hash");
+        assert_eq!(hash.len(), 32);
+        assert_ne!(fixture_package_drv("curl"), fixture_package_drv("git"));
     }
 
     #[test]

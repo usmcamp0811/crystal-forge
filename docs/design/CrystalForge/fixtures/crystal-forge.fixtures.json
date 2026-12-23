@@ -51213,5 +51213,34 @@
       "user": "nobody",
       "notes": 3
     }
+  ],
+  "poams": [
+    {
+      "id": "poam-fx-redis-staging",
+      "cve": "CVE-2026-29291",
+      "systems": ["sys-14", "sys-12", "sys-13"],
+      "title": "Upgrade redis on the staging web and atlas hosts",
+      "plan": "Bump the nixpkgs input to a revision with the patched redis, deploy to staging, then verify with a new scan.",
+      "owner": "Platform team",
+      "risk": "medium"
+    },
+    {
+      "id": "poam-fx-openssl-staging-production",
+      "cve": "CVE-2024-59653",
+      "systems": ["sys-15", "sys-0"],
+      "title": "Patch openssl on stg-web-02 and atlas-01",
+      "plan": "Apply the upstream openssl security release through the shared nixpkgs pin; this plan spans staging and production.",
+      "owner": "Security engineering",
+      "risk": "high"
+    },
+    {
+      "id": "poam-fx-kernel-production",
+      "cve": "CVE-2026-12678",
+      "systems": ["sys-0", "sys-8"],
+      "title": "Roll out the patched kernel to atlas-01 and gaia-web-03",
+      "plan": "Move both hosts to the patched linux kernel and reboot in the next maintenance window.",
+      "owner": "Platform team",
+      "risk": "high"
+    }
   ]
 }

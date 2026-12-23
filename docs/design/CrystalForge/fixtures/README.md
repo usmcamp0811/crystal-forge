@@ -57,9 +57,14 @@ Do not replace it with a new export's inline fixtures as part of runtime cleanup
   "caches":       [Cache],
   "scanning":     { "configs", "stats", "activity", "history": [ScanRow] },
   "admin":        { "users", "oidcMappings", "roles", "auditLog", "server", "backgroundJobs", "heartbeat" },
-  "hardening":    [HardeningService]
+  "hardening":    [HardeningService],
+  "poams":        [FixturePoam]   // development seeding only; not in the design runtime
 }
 ```
+
+`poams` is not part of the design snapshot. The development seeder creates
+these CVE POA&Ms; see
+[fixture seeding](../../../knowledge/testing/fixture-seeding.md#cve-evidence-and-poams).
 
 ## Entity fields (the ones views assert on)
 

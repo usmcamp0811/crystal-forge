@@ -111,12 +111,58 @@ into the application tables in FK-safe order:
 | 7 | `systems` | `systems[]` |
 | 8 | `system_states` + `agent_heartbeats` | `systems[]` hardware fields |
 | 9 | `system_events` + `pending_system_deployments` | `systems[]` |
-| 10 | `cves` + package vulnerabilities and scans | `cves.list[]` |
+| 10 | `cves` (the CVE catalog) | `cves.list[]` |
 | 11 | `builders` + `build_jobs` | `builds.active[]`, `builds.history[]`, `builds.workers[]` |
 | 12 | Hardening scans and results | `hardening[]` |
 | 13 | Setup wizard dismissed for seeded users | all seeded users |
+| 14 | Exact CVE evidence: `commits`, `derivations`, `cve_scans`, `cve_scan_vulnerability_observations` (`seed_cve_evidence`) | `cves.list[].affected[]`, `cves.list[].pkg`, `systems[].storePath`, `systems[].commit` |
+| 15 | CVE POA&Ms through the POA&M service (`seed_poams`) | `poams[]` |
 
-All INSERTs use `ON CONFLICT … DO UPDATE` so re-seeding is idempotent.
+Most INSERTs use `ON CONFLICT … DO UPDATE`, so re-seeding updates rows in place.
+`seed_system_states` adds a new state and heartbeat row on every start.
+Steps 14 and 15 skip work that exists: a system whose fixture scan
+(`scanner_name = 'crystal-forge-fixture'`) exists is not scanned again, and a
+POA&M whose title exists is not created again.
+
+### CVE evidence and POA&Ms
+
+Step 14 makes the CVE views and `/api/v1/systems/:id/cve-inventory` show
+Current findings. For every system named in a CVE's `affected` list, it writes:
+
+- a commit with the system's `commit` hash on the system's flake;
+- a completed `nixos` derivation named after the hostname, with the system's
+  `storePath`;
+- one completed schema-1 scan with one observation per affected CVE (package
+  `pkg`, version `fixture`).
+
+`seed_system_states` records the same `storePath` with
+`generation_matches_current_store_path = true`, so the scan is Current. The
+CVE `acceptance` values (`accepted`, `scheduled`) are not seeded as
+justifications.
+
+Step 15 creates each `poams[]` entry as the first `admin` user of
+`admin.users`: the first system creates the POA&M, and the other systems are
+linked to it. Each entry has this shape:
+
+```jsonc
+{
+  "id": "poam-fx-redis-staging",   // stable id, used in log and error messages
+  "cve": "CVE-2026-29291",          // must be in cves.list
+  "systems": ["sys-14", "sys-12"],  // each must be in that CVE's affected list
+  "title": "…", "plan": "…", "owner": "…",
+  "risk": "medium"                  // high | medium | low
+}
+```
+
+The fixture has three POA&Ms: one with staging systems only, one that spans
+staging and production, and one with production systems only. A REST token or
+user limited to staging can read the first one and gets 404 for the other two
+(full or not found).
+
+To add a POA&M, add an entry to `poams[]`, then reset the preview database
+(see the FAQ). A failed step 14 or 15 is logged as
+`Fixture seeding failed (continuing)` with the fixture id and the cause; the
+earlier steps stay in place.
 
 The server seeder also reads `caches[]`, `scanning`, and `evaluations`, but
 `seed_from_fixture` does not seed those sections at this revision. The seeder
@@ -140,6 +186,7 @@ explicitly dismisses the onboarding coach for seeded users.
 - System list, environment list, flake list
 - System health (derived from agent heartbeats)
 - CVE list and summary stats
+- Current CVE findings per system (exact scans) and CVE POA&Ms
 - Deployment policies
 - Compliance framework versions and requirements
 - Builder list
