@@ -1,0 +1,52 @@
+---
+id: TASK-534.10.2
+title: 'M5 slice 2: POA&M GET routes and Profile audience choice for api tokens'
+status: To Do
+assignee: []
+created_date: '2026-12-22T16:14:56Z'
+updated_date: '2026-12-22T23:04:50Z'
+field_updated_at:
+  content: '2026-12-22T23:04:50.170Z'
+labels:
+  - security
+  - agent-access
+  - api
+  - ui
+dependencies:
+  - TASK-534.10.1
+parent_task_id: TASK-534.10
+priority: high
+type: feature
+ordinal: 594000
+---
+
+## Description
+
+<!-- SECTION:DESCRIPTION:BEGIN -->
+## Scope
+
+Slice 2 of TASK-534.10. Read the parent for decisions and constraints. Branch from and target the slice 1 branch until slice 1 merges.
+
+Deliver:
+- Add `/poams`, `/poams/:id`, `/poams/export` (GET, `poams:read`) to the allow-list table.
+- Profile → Access Tokens create dialog: a "Used by" choice, AI agent (MCP) or Integration (REST API). The scope list follows the policy endpoint per audience. The reveal screen shows the MCP URL for mcp tokens and a curl example for api tokens. Token list and detail show the audience.
+- Extend the OpenAPI file and the OKF REST token page with the POA&M routes.
+- Follow the live-preview runbook and the cf-implement-ui skill; MR images required.
+
+## Verification plan
+
+Database tests for POA&M session vs bearer parity, including the full-or-not-found POA&M visibility rule. Access integration scenario (access.lifecycle, access-tokens fragments): create an api token in the Profile UI, reveal shows a curl example, call /poams with it. Exact-head CI results.
+<!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 An api token with poams:read reads /poams, /poams/:id and /poams/export with the same response as the equivalent non-Admin session
+- [ ] #2 A POA&M with any subject outside the token's effective environments returns the same 404 as the session path
+- [ ] #3 The Profile create dialog offers AI agent (MCP) and Integration (REST API); the scope list follows the selected audience
+- [ ] #4 The reveal screen shows a curl example for api tokens and the MCP URL for mcp tokens; the secret is shown only once
+- [ ] #5 Token list and detail show the audience
+- [ ] #6 OpenAPI file and OKF REST token page include the POA&M routes
+- [ ] #7 Access integration scenario covers creating an api token in the Profile UI and reading /poams with it
+- [ ] #8 Token detail subtitle, list and rotation reveal are audience-aware: an api token never shows MCP labels or MCP connection instructions
+- [ ] #9 Release gate: slice 1 and slice 2 ship together
+<!-- AC:END -->
