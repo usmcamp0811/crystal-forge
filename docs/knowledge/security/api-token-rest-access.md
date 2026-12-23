@@ -98,8 +98,9 @@ No database work happens before a process-wide admission permit
 (`MAX_PENDING_ADMISSIONS`, 32). It bounds the database work that
 unauthenticated requests can cause and allocates nothing per credential.
 Per-token concurrency state (four requests) is created only for a token that
-passed validation, so its size is bounded by the issued tokens; rejected
-credentials never add to it. Validation, the scope check, the per-token
+passed validation and is removed when the token's last in-flight request
+ends; rejected credentials never add to it, and expired, rotated or revoked
+tokens leave nothing behind. Validation, the scope check, the per-token
 permit and the handler run under one 30-second deadline
 (`REQUEST_TIMEOUT`, the same as MCP); on expiry the request is cancelled,
 open transactions roll back, and the response is 503 `timeout`. A normal

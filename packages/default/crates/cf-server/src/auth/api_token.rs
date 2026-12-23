@@ -22,8 +22,9 @@
 //!    [`API_AUDIENCE`]: 401. An `mcp` token never reads REST data.
 //! 6. The token does not grant every scope of the route: 403.
 //! 7. Four requests of the same token are already in flight: 429. Per-token
-//!    concurrency state is created only for a validated token, so its size is
-//!    bounded by the issued tokens and invalid credentials never grow it.
+//!    concurrency state is created only for a validated token and removed
+//!    when its last in-flight request ends (`mcp::TokenPermit`), so invalid
+//!    credentials never grow it and finished tokens leave nothing behind.
 //!
 //! Steps 5 to 7 and the handler run under one [`REQUEST_TIMEOUT`] deadline;
 //! on expiry the request is cancelled (open transactions roll back) and the

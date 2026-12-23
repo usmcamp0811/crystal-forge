@@ -223,9 +223,11 @@ unauthenticated request.
 | Concurrent requests per token | 4 | 429 with -32002 `Too many concurrent requests for this token` |
 | `last_used_at` write | at most once per 5 minutes per token | Later requests do not write |
 
-The concurrency limit is per process. The server keeps one small semaphore
-entry for each token id that it has seen since start. A request over the limit
-fails at once; it does not wait.
+The concurrency limit is per process. The server creates a small semaphore
+entry for a token only after the token is admitted, and removes it when the
+token's last in-flight request ends, so expired, rotated and revoked tokens
+leave no entry. The REST admission shares the same entries. A request over
+the limit fails at once; it does not wait.
 
 ## Authentication failures
 

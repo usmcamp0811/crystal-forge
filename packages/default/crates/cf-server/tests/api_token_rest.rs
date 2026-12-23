@@ -1006,6 +1006,10 @@ async fn fifth_concurrent_request_is_rate_limited(pool: PgPool) {
     let reply = server.bearer("/api/v1/cves/stats", &token.secret).await;
     assert_eq!(reply.status, 429, "{}", reply.text);
     assert_eq!(reply.body["error"], "rate_limited");
+    assert!(
+        mcp::concurrency_entry_exists(token.id),
+        "held requests keep the entry"
+    );
 
     release.notify_waiters();
     for request in held {
@@ -1015,12 +1019,17 @@ async fn fifth_concurrent_request_is_rate_limited(pool: PgPool) {
         server.bearer("/api/v1/cves", &token.secret).await.status,
         200
     );
+    assert!(
+        !mcp::concurrency_entry_exists(token.id),
+        "the entry is removed after the last request"
+    );
 }
 
 /// Second review P1.1: rejected credentials leave no per-token concurrency
 /// state, so unauthenticated requests cannot grow it. Well-formed tokens with
 /// unknown ids, a revoked token and an `mcp` token are rejected without an
-/// entry; an admitted token gets one.
+/// entry, and an admitted token's entry is removed when its request ends, so
+/// expired, rotated and revoked tokens cannot accumulate state.
 #[sqlx::test]
 async fn rejected_credentials_leave_no_concurrency_state(pool: PgPool) {
     let granted = environment(&pool).await;
@@ -1058,7 +1067,10 @@ async fn rejected_credentials_leave_no_concurrency_state(pool: PgPool) {
         server.bearer("/api/v1/cves", &admitted.secret).await.status,
         200
     );
-    assert!(mcp::concurrency_entry_exists(admitted.id));
+    assert!(
+        !mcp::concurrency_entry_exists(admitted.id),
+        "a completed request removes its token's concurrency state"
+    );
 }
 
 /// AC2: issuing over HTTP needs the browser session and the CSRF pair; the
