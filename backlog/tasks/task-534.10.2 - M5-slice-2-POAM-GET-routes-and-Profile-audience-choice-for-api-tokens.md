@@ -4,10 +4,10 @@ title: 'M5 slice 2: POA&M GET routes and Profile audience choice for api tokens'
 status: In Progress
 assignee: []
 created_date: '2026-12-22T16:14:56Z'
-updated_date: '2026-12-23T05:07:11Z'
+updated_date: '2026-12-23T13:58:32Z'
 field_updated_at:
-  content: '2026-12-23T05:07:11.779Z'
   status: '2026-12-23T05:07:11.779Z'
+  content: '2026-12-23T13:58:32.595Z'
 labels:
   - security
   - agent-access
@@ -41,19 +41,21 @@ Database tests for POA&M session vs bearer parity, including the full-or-not-fou
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 An api token with poams:read reads /poams, /poams/:id and /poams/export with the same response as the equivalent non-Admin session
-- [ ] #2 A POA&M with any subject outside the token's effective environments returns the same 404 as the session path
-- [ ] #3 The Profile create dialog offers AI agent (MCP) and Integration (REST API); the scope list follows the selected audience
-- [ ] #4 The reveal screen shows a curl example for api tokens and the MCP URL for mcp tokens; the secret is shown only once
-- [ ] #5 Token list and detail show the audience
-- [ ] #6 OpenAPI file and OKF REST token page include the POA&M routes
-- [ ] #7 Access integration scenario covers creating an api token in the Profile UI and reading /poams with it
-- [ ] #8 Token detail subtitle, list and rotation reveal are audience-aware: an api token never shows MCP labels or MCP connection instructions
-- [ ] #9 Release gate: slice 1 and slice 2 ship together
+- [ ] #1 The Profile create dialog offers AI agent (MCP) and Integration (REST API); the scope list follows the selected audience
+- [ ] #2 The reveal screen shows a curl example for api tokens and the MCP URL for mcp tokens; the secret is shown only once
+- [ ] #3 Token list and detail show the audience
+- [ ] #4 Token detail subtitle, list and rotation reveal are audience-aware: an api token never shows MCP labels or MCP connection instructions
+- [ ] #5 Release gate: slice 1 and slice 2 ship together
+- [ ] #6 An api token with poams:read reads GET /poams/:id through the restricted detail (full or not found: any current or recorded subject outside the token's effective environments gives the hidden-plan 404); Admin-owned tokens never use the Admin bypass
+- [ ] #7 GET /poams and GET /poams/export stay outside the allow-list (401 for api tokens); TASK-534.10.3 owns their restricted projection
+- [ ] #8 OpenAPI file and OKF REST token page include GET /poams/:id and state that history paging parameters are not applied for api tokens
+- [ ] #9 Access integration scenario covers creating an api token in the Profile UI and reading /poams/:id with it
 <!-- AC:END -->
 
 ## Implementation Notes
 
 <!-- SECTION:NOTES:BEGIN -->
 LOCK: opencode-claude-opus-5-5 on vm-agent in /home/mcamp/code/crystal-forge/TASK-534.10.2-api-token-poam-reads-profile (branch TASK-534.10.2-api-token-poam-reads-profile, stacked on TASK-534.10.1-api-token-rest-reads at bcb36493; MR targets that branch until !363 merges)
+
+Owner decision 2026-12-23: split. Slice 2 ships GET /poams/:id (existing restricted_detail) and the audience-aware Profile UI. /poams list and /poams/export move to TASK-534.10.3 (restricted register projection).
 <!-- SECTION:NOTES:END -->
