@@ -86,6 +86,8 @@ const SYSTEMS: &[&str] = &["systems:read"];
 /// POA&M summaries, so they need `poams:read` too, as the restricted POA&M
 /// relationship services require.
 const CVES_POAMS: &[&str] = &["cves:read", "poams:read"];
+/// Scope of the POA&M detail route (`services::poam::restricted_detail`).
+const POAMS: &[&str] = &["poams:read"];
 
 /// Routes that accept an `api` token, as `(axum route pattern, scopes)`.
 ///
@@ -96,8 +98,9 @@ const CVES_POAMS: &[&str] = &["cves:read", "poams:read"];
 ///
 /// `/api/v1/cves/:cve_id/fleet` is deliberately absent: its service accepts
 /// only browser sessions and has no restricted projection of its POA&M
-/// dispositions.
-pub const API_TOKEN_ROUTES: [(&str, &[&str]); 15] = [
+/// dispositions. `/api/v1/poams` and `/api/v1/poams/export` are absent for the
+/// same reason until TASK-534.10.3 adds a restricted register projection.
+pub const API_TOKEN_ROUTES: [(&str, &[&str]); 16] = [
     ("/api/v1/systems", SYSTEMS),
     ("/api/v1/systems/:id", SYSTEMS),
     ("/api/v1/systems/:id/cves", CVES_POAMS),
@@ -113,6 +116,7 @@ pub const API_TOKEN_ROUTES: [(&str, &[&str]); 15] = [
     ("/api/v1/cves/export", CVES),
     ("/api/v1/cves/:cve_id", CVES),
     ("/api/v1/cves/:cve_id/systems", CVES),
+    ("/api/v1/poams/:id", POAMS),
 ];
 
 /// Upper bound on one admitted request, from token validation to the
@@ -385,8 +389,12 @@ mod tests {
         assert_eq!(route_scopes(&Method::POST, "/api/v1/cves/export"), None);
         assert_eq!(route_scopes(&Method::HEAD, "/api/v1/cves"), None);
         assert_eq!(route_scopes(&Method::PATCH, "/api/v1/systems/:id"), None);
+        assert_eq!(route_scopes(&Method::GET, "/api/v1/poams/:id"), Some(POAMS));
+        assert_eq!(route_scopes(&Method::PATCH, "/api/v1/poams/:id"), None);
         for hidden in [
             "/api/v1/cves/:cve_id/fleet",
+            "/api/v1/poams",
+            "/api/v1/poams/export",
             "/api/v1/cves/summary",
             "/api/v1/cves/top-systems",
             "/api/v1/user/access-tokens",

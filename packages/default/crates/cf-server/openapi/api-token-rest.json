@@ -928,6 +928,58 @@
           "cves:read"
         ]
       }
+    },
+    "/api/v1/poams/{id}": {
+      "get": {
+        "operationId": "getPoam",
+        "summary": "One POA&M with its findings, milestones, activity and verification history",
+        "description": "Served by the restricted POA&M detail: the POA&M is returned only when every current and recorded subject is inside the token environments. History paging parameters of the browser route are not applied; the default history pages are returned.",
+        "x-cf-scopes": [
+          "poams:read"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "POA&M detail, the same document as the browser route with default history pages.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "description": "The POA&M does not exist, or a current or recorded subject is outside the token environments (full or not found). The cases are indistinguishable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/RateLimited"
+          }
+        }
+      }
     }
   },
   "components": {

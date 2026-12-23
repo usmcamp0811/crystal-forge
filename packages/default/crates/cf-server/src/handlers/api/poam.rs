@@ -75,11 +75,18 @@ pub(super) async fn actor(
         .await
         .map_err(|_| error_response(PoamError::Database(anyhow::anyhow!("actor lookup failed"))))?
         .unwrap_or_else(|| user.user_id.to_string());
-    let environment_ids = user_environment_ids(pool, user.user_id)
-        .await
-        .map_err(|e| error_response(PoamError::Database(e)))?;
+    let environment_ids = match user.token_environment_ids() {
+        Some(ids) => ids.iter().copied().collect(),
+        None => user_environment_ids(pool, user.user_id)
+            .await
+            .map_err(|e| error_response(PoamError::Database(e)))?,
+    };
+    // SECURITY: An `api` token stays `CredentialIdentity::Restricted` with its
+    // immutable grant (never a browser session), so services that refresh
+    // authority intersect the grant with the owner's current state. Only
+    // `GET /poams/:id` admits tokens (`auth::api_token::API_TOKEN_ROUTES`).
     Ok(PoamActor {
-        credential: crate::auth::authorization::CredentialIdentity::BrowserSession,
+        credential: user.credential(),
         user_id: user.user_id,
         identifier,
         is_admin: user.is_admin(),
@@ -808,6 +815,12 @@ pub async fn triage_system_cve(
 
 /// Returns one visible POA&M with requested bounded history pages.
 ///
+/// An `api` access token (scope `poams:read`) reads through
+/// [`poam::restricted_detail`]: the POA&M is returned only when every current
+/// and recorded subject is inside the token's effective environments,
+/// otherwise the hidden-plan 404. History paging parameters are not applied
+/// for a token; it receives the default history pages.
+///
 /// Returns a structured error response when authentication, path or query
 /// validation, actor lookup, visibility checks, or detail loading fails.
 pub async fn get(
@@ -830,11 +843,22 @@ pub async fn get(
             ));
         }
     };
+    let restricted = user.api_token.is_some();
     let actor = match actor(&pool, user, &headers).await {
         Ok(v) => v,
         Err(e) => return e,
     };
-    match poam::detail_with_history(&pool, &actor, id, &query, &SystemClock).await {
+    let detail = if restricted {
+        // A restricted credential the owner can no longer use reads as the
+        // hidden-plan 404, like an absent POA&M.
+        match poam::restricted_detail(&pool, &actor, id, &SystemClock).await {
+            Err(PoamError::Forbidden) => Err(PoamError::NotFound),
+            other => other,
+        }
+    } else {
+        poam::detail_with_history(&pool, &actor, id, &query, &SystemClock).await
+    };
+    match detail {
         Ok(v) => Json(v).into_response(),
         Err(e) => error_response(e),
     }

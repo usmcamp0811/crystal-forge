@@ -540,10 +540,14 @@ async fn lock_restricted_scope_environments_tx(
     if request_actor.credential.is_browser_session() {
         return Ok(());
     }
+    // This function only takes locks; it authorizes nothing. The grant's own
+    // read audience locks the environments of an `api` grant for
+    // `restricted_detail` too. Mutations authorize separately and require
+    // `mcp` (`current_restricted_mutating_actor_tx`).
     let granted = request_actor
         .credential
         .reading_environments(
-            crate::auth::authorization::MCP_AUDIENCE,
+            restricted_read_audience(&request_actor.credential),
             true,
             Vec::new(),
             &[scope],

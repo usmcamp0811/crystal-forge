@@ -30,7 +30,7 @@ use crystal_forge::auth::authorization::CredentialIdentity;
 use crystal_forge::auth::session::{CSRF_COOKIE_NAME, SESSION_COOKIE_NAME, hash_token};
 use crystal_forge::handlers::{
     agent_request::CFState,
-    api::{access_tokens, cves, systems},
+    api::{access_tokens, cves, poam, systems},
 };
 use crystal_forge::mcp;
 use crystal_forge::models::auth_identity::AuthRole;
@@ -333,7 +333,11 @@ async fn issue(
 }
 
 /// Fills a route pattern from `API_TOKEN_ROUTES` with fixture values.
-fn concrete_path(pattern: &str, fleet: &Fleet) -> String {
+/// `poam_id` is a POA&M whose subjects are all in environment A.
+fn concrete_path(pattern: &str, fleet: &Fleet, poam_id: Uuid) -> String {
+    if pattern == "/api/v1/poams/:id" {
+        return format!("/api/v1/poams/{poam_id}");
+    }
     let path = pattern
         .replace(":id", &fleet.host_a.system_id.to_string())
         .replace(":cve_id", CVE);
@@ -413,6 +417,7 @@ fn router(pool: &PgPool, config: ServerConfig, stats: Option<Router<CFState>>) -
         )
         .route("/api/v1/cves/:cve_id", get(cves::get_cve_detail))
         .route("/api/v1/cves/:cve_id/systems", get(cves::get_cve_systems))
+        .route("/api/v1/poams/:id", get(poam::get))
         .route(
             "/api/v1/user/access-token-policy",
             get(access_tokens::get_policy),
@@ -422,6 +427,9 @@ fn router(pool: &PgPool, config: ServerConfig, stats: Option<Router<CFState>>) -
             get(access_tokens::list_access_tokens).post(access_tokens::create_access_token),
         )
         .route("/api/v1/not-listed", get(|| async { StatusCode::OK }))
+        // Stand-ins for register routes outside the allow-list.
+        .route("/api/v1/poams", get(|| async { StatusCode::OK }))
+        .route("/api/v1/poams/export", get(|| async { StatusCode::OK }))
         .route(
             "/mcp",
             post(mcp::handle).layer(DefaultBodyLimit::max(mcp::MAX_BODY_BYTES)),
@@ -536,10 +544,12 @@ async fn every_allow_listed_route_matches_a_viewer_session(pool: PgPool) {
     let (owner, _) = user(&pool, AuthRole::Operator, &[fleet.env_a, fleet.env_b]).await;
     let (_, viewer) = user(&pool, AuthRole::Viewer, &[fleet.env_a]).await;
     let token = issue(&pool, owner, "api", ALL_API_SCOPES, &[fleet.env_a]).await;
+    let (creator, _) = user(&pool, AuthRole::Admin, &[]).await;
+    let (in_scope, _) = create_poam(&pool, &browser_admin(creator), &fleet.observations_a[0]).await;
     let server = start(&pool).await;
 
     for (pattern, _) in API_TOKEN_ROUTES {
-        let path = concrete_path(pattern, &fleet);
+        let path = concrete_path(pattern, &fleet, in_scope);
         let by_token = server.bearer(&path, &token.secret).await;
         let by_session = server.session(&path, &viewer).await;
         assert_eq!(by_token.status, 200, "{path}: {}", by_token.text);
@@ -1173,4 +1183,122 @@ async fn audience_rules_hold_through_issue_and_rotation(pool: PgPool) {
             ("access_token_rotated".to_owned(), Some("api".to_owned())),
         ]
     );
+}
+
+/// TASK-534.10.2: GET /poams/:id reads through the restricted detail. Admin-
+/// and Operator-owned tokens limited to environment A read a plan whose
+/// subjects are all in A, and get the hidden-plan 404 for a plan in B, a plan
+/// spanning A and B, and a plan with a retired subject in B, while the
+/// owners' sessions read every plan they can see. Without poams:read the
+/// route is forbidden; the register list and export stay outside the
+/// allow-list.
+#[sqlx::test]
+async fn poam_detail_is_full_or_not_found_for_restricted_tokens(pool: PgPool) {
+    let fleet = fleet(&pool).await;
+    let (creator, _) = user(&pool, AuthRole::Admin, &[]).await;
+    let creator = browser_admin(creator);
+    let (admin, admin_session) = user(&pool, AuthRole::Admin, &[]).await;
+    let (operator, operator_session) =
+        user(&pool, AuthRole::Operator, &[fleet.env_a, fleet.env_b]).await;
+    let tokens = [
+        issue(&pool, admin, "api", ALL_API_SCOPES, &[fleet.env_a]).await,
+        issue(&pool, operator, "api", ALL_API_SCOPES, &[fleet.env_a]).await,
+    ];
+
+    let (in_scope, _) = create_poam(&pool, &creator, &fleet.observations_a[0]).await;
+    let (hidden, _) = create_poam(&pool, &creator, &fleet.observations_b[0]).await;
+    let (shared, revision) = create_poam(&pool, &creator, &fleet.observations_a[1]).await;
+    poam_service::link_cve_finding(
+        &pool,
+        &creator,
+        shared,
+        AddCveFindingRequest {
+            revision,
+            observation: fleet.observations_b[1].clone(),
+        },
+        &SystemClock,
+    )
+    .await
+    .expect("link second environment");
+    let server = start(&pool).await;
+
+    for (token, session) in tokens.iter().zip([&admin_session, &operator_session]) {
+        let path = format!("/api/v1/poams/{in_scope}");
+        let reply = server.bearer(&path, &token.secret).await;
+        assert_eq!(reply.status, 200, "{path}: {}", reply.text);
+        assert_eq!(reply.body["poam"]["id"], json!(in_scope));
+        assert_eq!(reply.header("cache-control"), Some("no-store"));
+        for poam_id in [hidden, shared, Uuid::new_v4()] {
+            let path = format!("/api/v1/poams/{poam_id}");
+            let reply = server.bearer(&path, &token.secret).await;
+            assert_eq!(reply.status, 404, "{path}: {}", reply.text);
+            assert!(!reply.text.contains(&poam_id.to_string()), "{path}");
+        }
+        for poam_id in [hidden, shared] {
+            let owner = server
+                .session(&format!("/api/v1/poams/{poam_id}"), session)
+                .await;
+            assert_eq!(owner.status, 200, "owner session: {}", owner.text);
+        }
+    }
+
+    // A recorded (retired) subject in B also hides the plan from the token.
+    // Fresh hosts keep these findings unmanaged by the plans above.
+    let host_a2 = host(&pool, Some(fleet.env_a)).await;
+    let host_b2 = host(&pool, Some(fleet.env_b)).await;
+    let observations_a2 = seal_scan(&pool, &host_a2).await;
+    let observations_b2 = seal_scan(&pool, &host_b2).await;
+    let (historical, revision) = create_poam(&pool, &creator, &observations_a2[0]).await;
+    let linked = poam_service::link_cve_finding(
+        &pool,
+        &creator,
+        historical,
+        AddCveFindingRequest {
+            revision,
+            observation: observations_b2[0].clone(),
+        },
+        &SystemClock,
+    )
+    .await
+    .expect("link second environment");
+    let finding = linked
+        .cve_findings
+        .iter()
+        .find(|finding| finding.system_id == host_b2.system_id)
+        .expect("linked finding in environment B")
+        .id;
+    poam_service::unlink_cve_finding(
+        &pool,
+        &creator,
+        historical,
+        finding,
+        linked.poam.revision,
+        &SystemClock,
+    )
+    .await
+    .expect("retire the environment B link");
+    for token in &tokens {
+        let reply = server
+            .bearer(&format!("/api/v1/poams/{historical}"), &token.secret)
+            .await;
+        assert_eq!(reply.status, 404, "{}", reply.text);
+    }
+
+    // Missing scope and routes outside the allow-list.
+    let no_poams = issue(
+        &pool,
+        operator,
+        "api",
+        &["cves:read", "systems:read"],
+        &[fleet.env_a],
+    )
+    .await;
+    let reply = server
+        .bearer(&format!("/api/v1/poams/{in_scope}"), &no_poams.secret)
+        .await;
+    assert_eq!(reply.status, 403, "{}", reply.text);
+    for path in ["/api/v1/poams", "/api/v1/poams/export?format=csv"] {
+        let reply = server.bearer(path, &tokens[1].secret).await;
+        assert_unauthorized(&reply, &tokens[1].secret);
+    }
 }

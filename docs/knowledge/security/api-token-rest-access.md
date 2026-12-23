@@ -160,6 +160,13 @@ list is `API_TOKEN_ROUTES`.
 | `/cves/inventory/pairs`, `/cves/inventory/groups`, `/cves/inventory/members` | `cves:read` |
 | `/cves/export` | `cves:read` |
 | `/cves/:cve_id`, `/cves/:cve_id/systems` | `cves:read` |
+| `/poams/:id` | `poams:read` (restricted POA&M detail, TASK-534.10.2) |
+
+`/poams/:id` is served by the restricted POA&M detail: the plan is returned
+only when every current and recorded subject is inside the token's effective
+environments, otherwise the hidden-plan 404. The browser route's history
+paging parameters are not applied; the token receives the default history
+pages.
 
 Response bodies and query parameters are those of the browser routes; see
 [Systems API](../api/systems-api.md) and
@@ -172,8 +179,9 @@ Not accepted, by design: every `POST`, `PUT`, `PATCH` and `DELETE` route
 (including the read-only `POST /cves/export`), token management, Admin, auth
 and preference routes, the Admin-only CVE dashboard routes (`/cves/summary`,
 `/cves/vulnerabilities`, `/cves/top-systems`, `/cves/scan-freshness`), and
-`/cves/:cve_id/fleet`. The fleet detail service accepts only browser sessions
-and has no restricted projection of its POA&M dispositions and assignees.
+`/cves/:cve_id/fleet`, `/poams` and `/poams/export`. Their services accept only
+browser sessions and have no restricted projection yet (fleet dispositions and
+assignees; the POA&M register and its export, owned by TASK-534.10.3).
 
 ## Scopes
 
@@ -183,7 +191,7 @@ Viewer, Operator and Admin owners, and preselected in the policy.
 | Scope | Grants |
 | --- | --- |
 | `cves:read` | The CVE routes; with `poams:read`, the per-system CVE routes. |
-| `poams:read` | With `cves:read`, the per-system CVE routes. Slice 2 adds the POA&M routes. |
+| `poams:read` | `/poams/:id`; with `cves:read`, the per-system CVE routes. |
 | `systems:read` | `/systems` and `/systems/:id`. `api` tokens only; MCP tools keep using `cves:read`. |
 
 The policy endpoint `GET /api/v1/user/access-token-policy` returns the `mcp`
