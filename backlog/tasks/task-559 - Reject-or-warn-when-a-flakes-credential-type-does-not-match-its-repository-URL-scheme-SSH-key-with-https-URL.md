@@ -3,9 +3,13 @@ id: TASK-559
 title: >-
   Reject or warn when a flake's credential type does not match its repository
   URL scheme (SSH key with https URL)
-status: Backlog
+status: In Progress
 assignee: []
 created_date: '2026-12-17T17:59:48Z'
+updated_date: '2026-12-17T18:14:01Z'
+field_updated_at:
+  status: '2026-12-17T18:07:35.494Z'
+  content: '2026-12-17T18:14:01.055Z'
 labels: []
 dependencies: []
 priority: high
@@ -39,3 +43,22 @@ The SSH key is applied only through GIT_SSH_COMMAND (packages/default/crates/cf-
 - Reported while bringing up a new server with the ATA flake (2026-12-17).
 - TASK-440 (flake exploration UI).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Acceptance Criteria
+<!-- AC:BEGIN -->
+- [ ] #1 Saving credentials (PUT/PATCH) whose type cannot use the flake URL returns 400 with the reason and a suggested URL; nothing is saved
+- [ ] #2 Creating or updating a flake with a credential_auth_type (or stored credential) that cannot use the URL returns 400; URL and type can be changed together from the Web UI
+- [ ] #3 Connection test rejects the mismatch with the same message
+- [ ] #4 Evaluation of an already-mismatched flake fails before fetch with the reason, without the URL
+- [ ] #5 Operator docs describe the URL form per credential type, deploy key setup and deploy key scope
+<!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+LOCK: OpenCode (claude-opus-5-5) on vm-agent in /home/mcamp/code/crystal-forge/TASK-558-entra-email-verified
+User authorized (2026-12-17) delivering this on MR !362 (branch TASK-558-entra-email-verified) with TASK-558, instead of a separate branch.
+Decisions (user): reject credential/URL-scheme mismatches on save; include a suggested URL in the error; the user changes the URL manually (no automatic rewriting). Applies to credential PUT/PATCH, flake URL update and connection test; evaluation of already-mismatched flakes fails early with the same actionable message. No data migration.
+
+Implemented in commit 'TASK-559, TASK-560: reject flake credential/URL transport mismatches' on MR !362. Unit tests: credentials.rs credential_url_tests (4), flakes.rs payloads_reject_a_credential_type_that_cannot_use_the_repo_url. No DB/HTTP-level test of the PUT/PATCH handlers added (handler logic is a thin call to the tested pure check). rustfmt --check PASS (store rustfmt). NOT RUN: cf-server-core-drv, web-ui build, any CI. Known gap: create_flake that revives a soft-deleted flake with a stored credential is checked only when the client sends credential_auth_type (the Web UI always does).
+<!-- SECTION:NOTES:END -->

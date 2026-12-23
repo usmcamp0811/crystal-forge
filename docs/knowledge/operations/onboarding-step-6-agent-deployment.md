@@ -30,11 +30,13 @@ parent-reported unit evidence, which is not guest health or attestation. See
 
 ## Before you start
 
-You need a registered system and the private key that matches the public key you saved during Step 5. To start tracking the system, you must:
+You need a registered system, or you register it after the agent starts. The agent
+authenticates with an Ed25519 key pair. By default the agent makes its own key pair
+on first start, the same way an API builder does, so no private key leaves the host.
 
 1. **Enable the Crystal Forge agent module** in the system's NixOS configuration.
 2. **Apply the configuration** on the target system (`nixos-rebuild switch`).
-3. **Verify the agent service is running** (`systemctl status crystal-forge-agent`).
+3. **Copy the agent's public key** from the target system and register it in Crystal Forge.
 
 ## Enabling the Agent in NixOS Config
 
@@ -44,19 +46,20 @@ On the **target system** (the NixOS host you want to manage), add this to its co
 {
   services.crystal-forge.client = {
     enable = true;
-    
+
     # Crystal Forge server connection
     server_host = "crystal-forge.example.com";
     server_port = 3000;
-    
-    # Private key (the one you generated during system registration).
-    # Use a string path to a file outside the Nix store.
-    private_key = "/var/lib/crystal-forge/host.key";
+
+    # private_key is optional. When it is unset, the agent setup creates
+    # /var/lib/crystal-forge-agent/agent.key and agent.pub on first start.
   };
 }
 ```
 
-**Save the private key** to the target system. The agent service runs as `root`, so `root` owns the key file. The `crystal-forge` user does not exist on a host that runs only the agent.
+To use a key that you generated elsewhere (for example with **Generate Key Pair** in
+the Register system form, or from a secrets manager), set `private_key` to a string
+path outside the Nix store. The agent runs as `root`, so `root` must own the file:
 
 ```bash
 # On the target system (for example, web-server-1)
@@ -67,7 +70,22 @@ sudo sh -c 'umask 077 && cat > /var/lib/crystal-forge/host.key'
 sudo chown root:root /var/lib/crystal-forge/host.key
 ```
 
-Do not put the key on a command line with `echo`. The shell would keep the key in its history. A secrets manager that writes the file at activation time also works.
+Do not put the key on a command line with `echo`. The shell would keep the key in its history.
+
+## Register the Agent's Public Key
+
+After the first start, get the public key on the target system:
+
+```bash
+sudo cat /var/lib/crystal-forge-agent/agent.pub
+# The agent also logs it at every start:
+sudo journalctl -u crystal-forge-agent | grep 'Agent public key'
+```
+
+In the web UI, register the system (Step 5) with this public key, or use **Update Key**
+on an existing system. Paste the base64 key unchanged. The agent is recognized on its
+next report; you do not need to redeploy. The setup never replaces an existing
+`agent.key`. If you delete it, the next start makes a new key pair that you must register again.
 
 ## Apply and Rebuild the Target System
 

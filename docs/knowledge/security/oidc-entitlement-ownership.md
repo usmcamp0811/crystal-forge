@@ -176,8 +176,23 @@ leave intentional gaps. Flow state is in memory with a default 600-second TTL,
 so server restart or a different instance can lose the flow. This TTL is
 separate from entitlement age and browser session expiry.
 
-The callback validates the token, nonce and verified email, then resolves the
-identity by provider `oidc`, subject and issuer, not email. Reconciliation:
+The callback validates the token and nonce, and requires an email claim. It
+then resolves the identity by provider `oidc`, subject and issuer, not email.
+
+The `email_verified` claim has three states:
+
+| Claim value | Result |
+| --- | --- |
+| `true` | Login continues. |
+| Absent or `null` | Login continues. Microsoft Entra ID never sends this claim. |
+| `false` | Login fails with HTTP 403 before any user is created. |
+| Not a boolean (for example `"true"`) | The token exchange fails while the `openidconnect` client parses the ID token (HTTP 500, "Failed to exchange authorization code for tokens"). No user is created. |
+
+Accepting an absent claim is safe because email never selects or links an
+account: `users.email` is unique, and a collision is an error (see above). The
+stored email is profile and notification data only. For providers that omit the
+claim, Crystal Forge does not know if the provider verified the address, so do
+not use the stored email as an authorization input. Reconciliation:
 
 1. Locks the user and registers a durable `pending` attempt only when its
    generation is strictly greater than the identity's highest accepted generation.

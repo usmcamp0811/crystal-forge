@@ -27,6 +27,10 @@ pub struct ConfirmDialogProps {
 /// Renders as a modal overlay with a title, description, and two buttons.
 /// Clicking outside the dialog or pressing cancel dismisses it.
 ///
+/// The overlay uses the nested-modal layer (`modal-backdrop-above-drawer`,
+/// z-index 200) because it opens from inside other dialogs, such as the Edit
+/// builder modal (`.modal-backdrop`, z-index 190).
+///
 /// # Example
 /// ```ignore
 /// let mut show_dialog = use_signal(|| false);
@@ -57,11 +61,14 @@ pub fn ConfirmDialog(props: ConfirmDialogProps) -> Element {
 
     rsx! {
         div {
-            class: "fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 cf-modal-overlay",
+            class: "fixed inset-0 bg-black/60 flex items-center justify-center p-4 cf-modal-overlay modal-backdrop-above-drawer",
             onclick: move |_| props.on_cancel.call(()),
 
             div {
                 class: "relative bg-gray-900 rounded-xl border border-gray-700 shadow-2xl p-6 cf-modal-panel-30",
+                role: "dialog",
+                "aria-modal": "true",
+                "aria-label": "{props.title}",
                 onclick: |evt| evt.stop_propagation(),
 
                 h3 {

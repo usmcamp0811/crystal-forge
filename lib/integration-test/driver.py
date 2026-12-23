@@ -20,6 +20,7 @@
 import tempfile
 import contextlib
 import json
+from pathlib import Path
 import shlex
 import time
 import traceback
@@ -133,17 +134,39 @@ def _vm_write(node, path, text):
         node.copy_from_host(source.name, path)
 
 
-def sql_json(node, query, database="crystal_forge"):
+def sql_json(node, query, database="crystal_forge", *, file_result=False):
     """Runs a read query as the postgres superuser; returns a list of dicts.
 
     Use only for authoritative reads of persisted results. Seeding the
     successful result of the action under test is prohibited by the contract.
+    Use file_result for large snapshots to bypass the VM command output
+    channel. The private transfer files are not retained as test evidence.
     """
     _vm_write(node, "/tmp/cf-it/query.sql", f"SELECT coalesce(json_agg(t), '[]'::json) FROM ({query}) t;\n")
-    out = node.succeed(
-        f"runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d {shlex.quote(database)} -At -f - < /tmp/cf-it/query.sql"
+    command = (
+        f"runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d {shlex.quote(database)}"
+        " -At -f - < /tmp/cf-it/query.sql"
     )
-    return json.loads(out.strip() or "[]")
+    if file_result:
+        guest_result = "/tmp/cf-it/query-result.json"
+        try:
+            node.succeed(f"umask 077; {command} > {guest_result}")
+            with tempfile.TemporaryDirectory(dir=OUT) as directory:
+                target = Path(directory).relative_to(OUT)
+                node.copy_from_machine(guest_result, str(target))
+                out = (OUT / target / Path(guest_result).name).read_bytes()
+        finally:
+            node.succeed(f"rm -f {guest_result}")
+    else:
+        out = node.succeed(command).encode("utf-8")
+    try:
+        return json.loads(out)
+    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+        # Report the error location without leaking any database values.
+        channel = "file transfer" if file_result else "command output"
+        raise ScenarioFailure(
+            f"Invalid SQL JSON from {channel} ({len(out)} bytes): {exc}"
+        ) from None
 
 
 def http(node, method, path, body=None, session=None, csrf=False, base="http://localhost:3000"):

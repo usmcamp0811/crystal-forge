@@ -1297,6 +1297,12 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
 
     impl Harness {
         async fn new(pool: &PgPool) -> Result<Self> {
+            Self::with_roles_claim(pool, "groups").await
+        }
+
+        /// Builds the harness with `claims.roles_claim` set as a deployment
+        /// would set `rolesClaim`.
+        async fn with_roles_claim(pool: &PgPool, roles_claim: &str) -> Result<Self> {
             let listener = TcpListener::bind("127.0.0.1:0").await?;
             let provider = Provider {
                 issuer: format!("http://{}", listener.local_addr()?),
@@ -1316,7 +1322,8 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
                 "issuer_url": provider.issuer,
                 "client_id": "callback-client",
                 "client_secret": "public-test-client-secret",
-                "redirect_uri": format!("{base}/api/auth/oidc/callback")
+                "redirect_uri": format!("{base}/api/auth/oidc/callback"),
+                "claims": {"roles_claim": roles_claim}
             }))?;
             let oidc = Arc::new(OidcClientState::new(config).await?);
             let app = Router::new()
@@ -1346,6 +1353,20 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
             subject: &str,
             extra: serde_json::Value,
         ) -> Result<Flow> {
+            self.flow_omitting(pool, email, subject, extra, &[]).await
+        }
+
+        /// Starts a login whose signed ID token omits each `omitted` claim
+        /// after `extra` is merged. Values in `extra`, including JSON `null`,
+        /// are always sent, so an omitted claim and a null claim stay distinct.
+        async fn flow_omitting(
+            &self,
+            pool: &PgPool,
+            email: &str,
+            subject: &str,
+            extra: serde_json::Value,
+            omitted: &[&str],
+        ) -> Result<Flow> {
             let login = self
                 .client
                 .get(format!("{}/api/auth/oidc/login", self.base))
@@ -1366,10 +1387,11 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
                 "iat": Utc::now().timestamp(), "exp": Utc::now().timestamp() + 300,
                 "nonce": params["nonce"], "email": email, "email_verified": true
             });
-            claims
-                .as_object_mut()
-                .unwrap()
-                .extend(extra.as_object().unwrap().clone());
+            let claims_map = claims.as_object_mut().unwrap();
+            claims_map.extend(extra.as_object().unwrap().clone());
+            for claim in omitted {
+                claims_map.remove(*claim);
+            }
             let mut header = Header::new(Algorithm::RS256);
             header.kid = Some("callback-regression".into());
             let jwt = encode(
@@ -1867,19 +1889,43 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
         let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM users")
             .fetch_one(&pool)
             .await?;
+        // Snapshot the occupied account's profile, identity row (claims, sync
+        // state, accepted generation) and grants. A collision must change none.
+        let owner_before = account_state(&pool, original.id).await?;
         // Real email and username constraints must not become account linking.
-        for email in ["occupied@example.invalid", "occupied-local@another.invalid"] {
+        // TASK-558: a different subject presenting the occupied email without
+        // email_verified (as Microsoft Entra ID sends) must not link either.
+        let collisions: [(&str, &[&str]); 3] = [
+            ("occupied@example.invalid", &[]),
+            ("occupied@example.invalid", &["email_verified"]),
+            ("occupied-local@another.invalid", &[]),
+        ];
+        for (email, omitted) in collisions {
             let flow = harness
-                .flow(&pool, email, "must-not-link", json!({"groups": []}))
+                .flow_omitting(
+                    &pool,
+                    email,
+                    "must-not-link",
+                    json!({"groups": []}),
+                    omitted,
+                )
                 .await?;
             let response = harness.callback(&flow).await?;
-            assert_eq!(response.status().as_u16(), 500);
+            assert_eq!(response.status().as_u16(), 500, "{email} {omitted:?}");
             assert!(response.headers().get("set-cookie").is_none());
             assert_eq!(
                 response.text().await?,
                 "Database error during user lookup/creation"
             );
         }
+        assert_eq!(account_state(&pool, original.id).await?, owner_before);
+        let collision_effects: (i64, i64) = sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM user_sessions),
+                    (SELECT COUNT(*) FROM external_identities WHERE subject = 'must-not-link')",
+        )
+        .fetch_one(&pool)
+        .await?;
+        assert_eq!(collision_effects, (0, 0));
         // Both SQLSTATE and constraint must match. Even an error message that
         // contains the identity index name is insufficient for recovery.
         for (code, constraint) in [
@@ -1951,6 +1997,229 @@ GcZ0izY/30012ajdHY+/QK5lsMoxTnn0skdS+spLxaS5ZEO4qvPVb8RAoCkWMMal
             .fetch_one(&pool)
             .await?;
         assert_eq!(sessions, 0);
+        Ok(())
+    }
+
+    /// Account state a failed callback must not change: the user row, its
+    /// external identity rows (claims, sync state, accepted generation),
+    /// environment memberships and role assignments.
+    async fn account_state(
+        pool: &PgPool,
+        user_id: Uuid,
+    ) -> Result<(
+        serde_json::Value,
+        serde_json::Value,
+        serde_json::Value,
+        Vec<String>,
+    )> {
+        let (user, identities, memberships): (
+            serde_json::Value,
+            serde_json::Value,
+            serde_json::Value,
+        ) = sqlx::query_as(
+            "SELECT (SELECT to_jsonb(u) FROM users u WHERE u.id = $1),
+                    (SELECT COALESCE(jsonb_agg(to_jsonb(e) ORDER BY e.id), '[]'::jsonb)
+                     FROM external_identities e WHERE e.user_id = $1),
+                    (SELECT COALESCE(jsonb_agg(to_jsonb(m) ORDER BY m.environment_id),
+                                     '[]'::jsonb)
+                     FROM user_environment_memberships m WHERE m.user_id = $1)",
+        )
+        .bind(user_id)
+        .fetch_one(pool)
+        .await?;
+        Ok((user, identities, memberships, roles(pool, user_id).await?))
+    }
+
+    /// Returns the (users, external identities, sessions) row counts.
+    async fn auth_row_counts(pool: &PgPool) -> Result<(i64, i64, i64)> {
+        Ok(sqlx::query_as(
+            "SELECT (SELECT COUNT(*) FROM users), (SELECT COUNT(*) FROM external_identities),
+                    (SELECT COUNT(*) FROM user_sessions)",
+        )
+        .fetch_one(pool)
+        .await?)
+    }
+
+    // TASK-558: `email_verified` is tri-state. Microsoft Entra ID omits it, so
+    // absent and null must log in like true; only an explicit false denies.
+    // Every case uses a signed ID token and the real HTTP callback.
+    #[sqlx::test]
+    async fn callback_rejects_only_explicitly_unverified_email(pool: PgPool) -> Result<()> {
+        let harness = Harness::new(&pool).await?;
+        let counts_before = auth_row_counts(&pool).await?;
+
+        let rejected: [(&str, serde_json::Value, &[&str], u16, &str); 3] = [
+            (
+                "false-sub",
+                json!({"groups": [], "email_verified": false}),
+                &[],
+                403,
+                "Email not verified by OIDC provider - cannot create/link account",
+            ),
+            // openidconnect parses the ID token claims while it exchanges the
+            // code; a non-boolean email_verified fails there, before
+            // validate_id_token runs, and the handler maps it to 500.
+            (
+                "string-type-sub",
+                json!({"groups": [], "email_verified": "true"}),
+                &[],
+                500,
+                "Failed to exchange authorization code for tokens",
+            ),
+            (
+                "missing-email-sub",
+                json!({"groups": []}),
+                &["email"],
+                400,
+                "User email not found in OIDC claims",
+            ),
+        ];
+        for (subject, extra, omitted, status, body) in rejected {
+            let flow = harness
+                .flow_omitting(
+                    &pool,
+                    &format!("{subject}@example.invalid"),
+                    subject,
+                    extra,
+                    omitted,
+                )
+                .await?;
+            let response = harness.callback(&flow).await?;
+            assert_eq!(response.status().as_u16(), status, "{subject}");
+            assert!(response.headers().get("set-cookie").is_none(), "{subject}");
+            assert_eq!(response.text().await?, body, "{subject}");
+            // No user, external identity or session may be created on denial.
+            assert_eq!(auth_row_counts(&pool).await?, counts_before, "{subject}");
+        }
+
+        let accepted: [(&str, serde_json::Value, &[&str]); 3] = [
+            ("absent-sub", json!({"groups": []}), &["email_verified"]),
+            (
+                "null-sub",
+                json!({"groups": [], "email_verified": null}),
+                &[],
+            ),
+            (
+                "true-sub",
+                json!({"groups": [], "email_verified": true}),
+                &[],
+            ),
+        ];
+        for (subject, extra, omitted) in accepted {
+            let email = format!("{subject}@example.invalid");
+            let flow = harness
+                .flow_omitting(&pool, &email, subject, extra, omitted)
+                .await?;
+            let owner = session_owner(&pool, &harness.callback(&flow).await?).await?;
+            let (stored_email, bound_owner): (String, Uuid) = sqlx::query_as(
+                "SELECT u.email, e.user_id FROM external_identities e
+                 JOIN users u ON u.id = e.user_id
+                 WHERE e.provider_key = 'oidc' AND e.subject = $1
+                   AND e.tenant_discriminator = $2",
+            )
+            .bind(subject)
+            .bind(&harness.provider.issuer)
+            .fetch_one(&pool)
+            .await?;
+            assert_eq!(stored_email, email, "{subject}");
+            assert_eq!(bound_owner, owner, "{subject}");
+        }
+        let (users, identities, sessions) = auth_row_counts(&pool).await?;
+        assert_eq!(
+            (users, identities, sessions),
+            (
+                counts_before.0 + 3,
+                counts_before.1 + 3,
+                counts_before.2 + 3
+            )
+        );
+        Ok(())
+    }
+
+    /// Returns the bound user and entitlement sync state of an OIDC subject.
+    async fn identity_state(pool: &PgPool, subject: &str) -> Result<(Uuid, String)> {
+        Ok(sqlx::query_as(
+            "SELECT user_id, entitlement_sync_state FROM external_identities
+             WHERE provider_key = 'oidc' AND subject = $1",
+        )
+        .bind(subject)
+        .fetch_one(pool)
+        .await?)
+    }
+
+    // TASK-558 (deployment ata-hq-nuc-1): Microsoft Entra ID sends security
+    // group object IDs in `groups`, and sends `roles` only for app role
+    // assignments. With `rolesClaim = "roles"` and no app roles the token has no
+    // group evidence, so reconciliation must deny without granting anything.
+    // With `rolesClaim = "groups"` a bootstrap Admin mapping keyed by the group
+    // object ID grants Admin. Tokens omit email_verified, as Entra does.
+    #[sqlx::test]
+    async fn entra_group_object_id_bootstrap_mapping_requires_the_groups_claim(
+        pool: PgPool,
+    ) -> Result<()> {
+        use crystal_forge::queries::auth_identity::create_oidc_group_mapping;
+
+        // The normalized form ensure_bootstrap_oidc_admin_mapping stores.
+        create_oidc_group_mapping(
+            &pool,
+            "f3e3a92d-3e91-4a9f-ace6-d42d24c31fa2",
+            AuthRole::Admin,
+            &[],
+        )
+        .await?;
+        let entra_groups = json!({"groups": [
+            "F3E3A92D-3E91-4A9F-ACE6-D42D24C31FA2",
+            "0b1c2d3e-4f50-6172-8394-a5b6c7d8e9f0"
+        ]});
+
+        // Reproduction: the deployed rolesClaim names a claim Entra did not send.
+        let roles_harness = Harness::with_roles_claim(&pool, "roles").await?;
+        let flow = roles_harness
+            .flow_omitting(
+                &pool,
+                "entra-roles@example.invalid",
+                "entra-roles-sub",
+                entra_groups.clone(),
+                &["email_verified"],
+            )
+            .await?;
+        let response = roles_harness.callback(&flow).await?;
+        assert_eq!(response.status().as_u16(), 403);
+        assert!(response.headers().get("set-cookie").is_none());
+        assert_eq!(
+            response.text().await?,
+            "OIDC entitlement reconciliation failed"
+        );
+        let (denied_user, state) = identity_state(&pool, "entra-roles-sub").await?;
+        assert_eq!(state, "invalid");
+        assert!(roles(&pool, denied_user).await?.is_empty());
+        let sessions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM user_sessions")
+            .fetch_one(&pool)
+            .await?;
+        assert_eq!(sessions, 0);
+
+        // Corrected configuration: the group object ID grants Admin.
+        let groups_harness = Harness::with_roles_claim(&pool, "groups").await?;
+        let flow = groups_harness
+            .flow_omitting(
+                &pool,
+                "entra-groups@example.invalid",
+                "entra-groups-sub",
+                entra_groups,
+                &["email_verified"],
+            )
+            .await?;
+        let owner = session_owner(&pool, &groups_harness.callback(&flow).await?).await?;
+        let (bound_user, state) = identity_state(&pool, "entra-groups-sub").await?;
+        assert_eq!(bound_user, owner);
+        assert_eq!(state, "valid");
+        assert_eq!(roles(&pool, owner).await?, ["admin"]);
+        let identity: Uuid = sqlx::query_scalar(
+            "SELECT id FROM external_identities WHERE subject = 'entra-groups-sub'",
+        )
+        .fetch_one(&pool)
+        .await?;
+        require_fresh_entitlements(&pool, owner, identity, 3600).await?;
         Ok(())
     }
 }

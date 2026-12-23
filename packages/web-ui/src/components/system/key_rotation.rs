@@ -1,10 +1,12 @@
-//! Shared agent public-key logic for the system key-rotation surfaces.
+//! Shared public-key logic for the system key-rotation and builder registration
+//! surfaces.
 //!
 //! Both entry points that replace a system's agent key — the Systems-list
 //! "Update Key" row action (`UpdatePublicKeyModal`) and the Agent identity
 //! section of `EditSystemModal` — validate and fingerprint the operator's key
 //! through this module, so there is exactly one definition of "is this a usable
-//! Ed25519 agent public key".
+//! Ed25519 agent public key". `AddBuilderModal` uses the same validation because
+//! builder keys have the same format and server-side check.
 //!
 //! Nothing here talks to the network, and nothing here ever handles a private
 //! key: key generation stays in [`crate::components::modals::generate_key_pair`]

@@ -295,6 +295,12 @@ async fn ensure_mirror_has_commit(
         .arg(repo_url)
         .arg("+refs/*:refs/*");
     if let Some(credentials) = credentials {
+        // Fail with the cause instead of git's "could not read Username".
+        if let Some(reason) = credentials.url_mismatch_reason(repo_url) {
+            return Err(anyhow!(
+                "authorized Git commit fetch cannot use the flake credential: {reason}"
+            ));
+        }
         credentials.apply_to_git_command(&mut fetch);
     }
     command_output(&mut fetch, "authorized Git commit fetch").await?;
