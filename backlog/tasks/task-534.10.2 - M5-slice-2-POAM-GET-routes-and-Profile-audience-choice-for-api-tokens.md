@@ -4,10 +4,10 @@ title: 'M5 slice 2: POA&M GET routes and Profile audience choice for api tokens'
 status: In Progress
 assignee: []
 created_date: '2026-12-22T16:14:56Z'
-updated_date: '2026-12-23T15:14:08Z'
+updated_date: '2026-12-23T17:32:34Z'
 field_updated_at:
   status: '2026-12-23T05:07:11.779Z'
-  content: '2026-12-23T15:14:08.678Z'
+  content: '2026-12-23T17:32:34.021Z'
 labels:
   - security
   - agent-access
@@ -62,4 +62,6 @@ Owner decision 2026-12-23: split. Slice 2 ships GET /poams/:id (existing restric
 Approved design source (owner, 2026-12-23): Claude export saved at /home/mcamp/code/crystal-forge/crystal-forge.html, sha256 399d8c0629919adee4fab0908936bd4f1d707fe5ca7d449e786cfd1cf13a9212, components/AccessTokens.jsx (audience labels CFAT_AUD, REST defaults cves:read/poams:read/systems:read, REST reveal: 'REST API base URL', CFAT_REST_CURL, 'Send only the Authorization header — no cookies.', integration's/agent's wording, type chip 'REST API', detail 'REST API (api)'). The repository importer rejects this export (named __bundler/ext_resources); tracked separately, so docs/design/CrystalForge/crystal-forge.html is not updated in this slice.
 
 Design: canonical docs/design/CrystalForge/crystal-forge.html imported from the owner's 2026-12-23 export on this branch (importer extended, TASK-567). Backend: /poams/:id committed; farm cf-server-core-drv at the backend change exit 0 (1654 passed, 0 failed). Preview: owner runs run-ui-dev on sledge from this worktree (shared ~/code); verification details pending.
+
+2026-12-23 implementation: 5ebd4e30 (Profile UI, Access scenario phase rest, OKF) on top of d16c2698 and 898365bf; pushed; Draft MR !364 targets TASK-534.10.1-api-token-rest-reads (retarget to dev after !363). Farm -j0: web-ui exit 0 (981 passed, 0 failed, 1 ignored; access_tokens audience tests listed in the log); okf-knowledge exit 0; integration-access evaluates; cf-server-core-drv at d16c2698 exit 0 (1654 passed). Preview on sledge verified from the task worktree (dx 22419, server 24583, postgres 24555 with data/db in the worktree). Pending: exact-head CI, design comparison, user review on the preview. LOCK unchanged.
 <!-- SECTION:NOTES:END -->
