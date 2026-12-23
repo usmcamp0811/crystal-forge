@@ -4,6 +4,9 @@ title: 'Design importer: support Claude exports with named ext_resources'
 status: Backlog
 assignee: []
 created_date: '2026-12-23T14:27:21Z'
+updated_date: '2026-12-23T15:13:31Z'
+field_updated_at:
+  content: '2026-12-23T15:13:31.317Z'
 labels:
   - design
   - tooling
@@ -24,3 +27,9 @@ packages/devScripts/web-ui/design-parity/import-design-export.py rejects the Cla
 
 The importer accepts named ext_resources when every entry resolves to a manifest resource, reproduces how the runtime resolves packed-file names, keeps deterministic output (stable labels, identical bytes on reimport), and still fails on unresolved or unsupported shapes. Extend test_import_design_export.py with a fixture of this shape, then import the 2026-12-23 export (sha256 399d8c0629919adee4fab0908936bd4f1d707fe5ca7d449e786cfd1cf13a9212).
 <!-- SECTION:DESCRIPTION:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented on the TASK-534.10.2 branch (commit 'TASK-534.10.2: import the 2026-12-23 design export'): named ext_resources, image assets written next to the output, CDN tag mapping by integrity (owner decision 2026-12-23: restore CDN script tags), 10 importer tests pass, design-parity manifest contracts OK. Close when that MR merges.
+<!-- SECTION:NOTES:END -->
