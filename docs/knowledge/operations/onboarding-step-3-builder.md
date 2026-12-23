@@ -46,7 +46,10 @@ The form shows progressive guidance: **Name → Public Key → Resource Limits �
 **Fill in:**
 
 - **Name**: Identifier for this builder (e.g., `builder-1`, `build-prod`)
-- **Public Key**: Ed25519 public key for cryptographic verification (the private key will be generated and shown once)
+- **Public Key**: The bare base64 Ed25519 public key that the builder generates on first start.
+  On the builder host, run `sudo cat /var/lib/crystal-forge/builder-api.pub` and paste the output
+  unchanged. This is not an OpenSSH key: do not add an `ssh-ed25519` prefix or a comment. If you set
+  `api_key_file`, use the public key that belongs to that private key
 - **Max CPU Cores**: How many CPU cores this builder can use concurrently
 - **Max Memory**: Memory limit for build processes (e.g., `8G`, `16G`)
 - **Max Concurrent Derivations**: How many derivations to build in parallel

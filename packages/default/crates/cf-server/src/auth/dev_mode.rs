@@ -105,8 +105,11 @@ pub fn is_valid_dev_user_email(email: &str) -> bool {
 ///
 /// Example usage:
 /// ```bash
-/// # For production with Entra ID:
-/// CRYSTAL_FORGE_OIDC_BOOTSTRAP_ADMIN_GROUP=platform-admins
+/// # Entra ID with CRYSTAL_FORGE_OIDC_ROLES_CLAIM=groups: the group Object ID
+/// CRYSTAL_FORGE_OIDC_BOOTSTRAP_ADMIN_GROUP=f3e3a92d-3e91-4a9f-ace6-d42d24c31fa2
+///
+/// # Entra ID with CRYSTAL_FORGE_OIDC_ROLES_CLAIM=roles: the app role value
+/// CRYSTAL_FORGE_OIDC_BOOTSTRAP_ADMIN_GROUP=CrystalForge.Admins
 ///
 /// # For development with Keycloak:
 /// CRYSTAL_FORGE_OIDC_BOOTSTRAP_ADMIN_GROUP=admin

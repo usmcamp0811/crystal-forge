@@ -4,6 +4,7 @@ use dioxus::prelude::*;
 use uuid::Uuid;
 
 use crate::api::{self, models::CreateBuilderRequest};
+use crate::components::system::key_rotation::validate_public_key_input;
 use crate::components::{Icon, IconName};
 use crate::theme;
 
@@ -81,6 +82,11 @@ pub fn AddBuilderModal(
         }
     };
 
+    // The server accepts only the bare base64 key that cf-keygen writes, not an
+    // OpenSSH key, so use the same check as the system key forms.
+    let key_validation = validate_public_key_input(&public_key());
+    let key_is_valid = key_validation.is_ok();
+
     rsx! {
         div {
             class: "modal-backdrop",
@@ -143,7 +149,7 @@ pub fn AddBuilderModal(
                                     strong { "public" }
                                     " key from that host:"
                                     br {}
-                                    span { class: "mono", style: "font-size:10.5px;", "cat /var/lib/crystal-forge/builder-api.key.pub" }
+                                    span { class: "mono", style: "font-size:10.5px;", "cat /var/lib/crystal-forge/builder-api.pub" }
                                     " (also printed in "
                                     span { class: "mono", style: "font-size:10.5px;", "journalctl -u crystal-forge-builder" }
                                     ")."
@@ -355,52 +361,45 @@ pub fn AddBuilderModal(
                             rows: "3",
                             value: "{public_key}",
                             oninput: move |e| public_key.set(e.value()),
-                            placeholder: "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5… crystal-forge@hostname",
+                            placeholder: "Base64-encoded Ed25519 public key",
                             style: "font-size:11px; resize:vertical; padding:10px; margin-top:2px;",
                             disabled: is_submitting(),
                         }
                         div {
                             class: "help",
-                            "The public half of the keypair the builder generated on first start. Crystal Forge uses it to authenticate the builder and verify build signatures — the private key never leaves the builder host."
+                            "The public half of the keypair the builder generated on first start. Paste the contents of builder-api.pub unchanged, without an ssh-ed25519 prefix. Crystal Forge uses it to authenticate the builder and verify build signatures — the private key never leaves the builder host."
                         }
 
                         // Key validation feedback
                         if !public_key().trim().is_empty() {
-                            {
-                                let key_looks_valid = public_key().as_str().trim().starts_with("ssh-");
-                                rsx! {
+                            div {
+                                style: if key_is_valid {
+                                    "margin-top:10px; padding:9px 12px; border-radius:8px; border:1px solid rgba(52,211,153,0.3); background:rgba(52,211,153,0.06); display:flex; align-items:center; gap:8px;"
+                                } else {
+                                    "margin-top:10px; padding:9px 12px; border-radius:8px; border:1px solid rgba(248,113,113,0.35); background:rgba(248,113,113,0.06); display:flex; align-items:center; gap:8px;"
+                                },
+                                span {
+                                    style: if key_is_valid {
+                                        "color:#34d399; flex-shrink:0;"
+                                    } else {
+                                        "color:#f87171; flex-shrink:0;"
+                                    },
+                                    Icon {
+                                        name: if key_is_valid { IconName::Key } else { IconName::Warn },
+                                        size: 13
+                                    }
+                                }
+                                if let Err(message) = &key_validation {
+                                    span {
+                                        style: "font-size:11.5px; color:#fca5a5;",
+                                        "{message}"
+                                    }
+                                } else {
                                     div {
-                                        style: if key_looks_valid {
-                                            "margin-top:10px; padding:9px 12px; border-radius:8px; border:1px solid rgba(52,211,153,0.3); background:rgba(52,211,153,0.06); display:flex; align-items:center; gap:8px;"
-                                        } else {
-                                            "margin-top:10px; padding:9px 12px; border-radius:8px; border:1px solid rgba(248,113,113,0.35); background:rgba(248,113,113,0.06); display:flex; align-items:center; gap:8px;"
-                                        },
-                                        span {
-                                            style: if key_looks_valid {
-                                                "color:#34d399; flex-shrink:0;"
-                                            } else {
-                                                "color:#f87171; flex-shrink:0;"
-                                            },
-                                            Icon {
-                                                name: if key_looks_valid { IconName::Key } else { IconName::Warn },
-                                                size: 13
-                                            }
-                                        }
-                                        if key_looks_valid {
-                                            div {
-                                                style: "min-width:0;",
-                                                div {
-                                                    style: "font-size:10px; text-transform:uppercase; letter-spacing:0.06em; color:var(--cf-text-muted); font-weight:600;",
-                                                    "Key format looks valid"
-                                                }
-                                            }
-                                        } else {
-                                            span {
-                                                style: "font-size:11.5px; color:#fca5a5;",
-                                                "Doesn't look like an SSH public key — expected it to start with "
-                                                span { class: "mono", "ssh-ed25519" }
-                                                "."
-                                            }
+                                        style: "min-width:0;",
+                                        div {
+                                            style: "font-size:10px; text-transform:uppercase; letter-spacing:0.06em; color:var(--cf-text-muted); font-weight:600;",
+                                            "Key format looks valid"
                                         }
                                     }
                                 }
@@ -421,7 +420,7 @@ pub fn AddBuilderModal(
                     button {
                         class: "btn btn-primary focus-ring",
                         onclick: handle_submit,
-                        disabled: is_submitting() || !public_key().as_str().trim().starts_with("ssh-"),
+                        disabled: is_submitting() || !key_is_valid,
                         Icon { name: IconName::Check, size: 13 }
                         if is_submitting() {
                             " Creating..."

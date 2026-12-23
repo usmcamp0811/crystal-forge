@@ -60,7 +60,9 @@ sources:
       enable = true;
       server_host = "crystal-forge.example.com";
       server_port = 3000;
-      private_key = "/var/lib/crystal-forge/host.key";
+      # Optional. When unset, the agent generates /var/lib/crystal-forge-agent/agent.key
+      # on first start and logs its public key for registration.
+      # private_key = "/var/lib/crystal-forge/host.key";
     };
 
     # Flakes to monitor

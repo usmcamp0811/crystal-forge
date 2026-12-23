@@ -3861,6 +3861,7 @@ pub fn FlakesListViewNew(initial_query: String) -> Element {
                                     repo_url: next.repo_url.trim().to_string(),
                                     branch: normalize_optional_branch(&next.branch),
                                     build_scope: Some(next.build_scope.clone()),
+                                    credential_auth_type: Some(next.credential_type.clone()),
                                 };
 
                                 match create_flake(&request).await {
@@ -4366,6 +4367,7 @@ pub fn FlakesListViewNew(initial_query: String) -> Element {
                                 repo_url: next.repo_url.trim().to_string(),
                                 branch: normalize_optional_branch(&next.branch),
                                 build_scope: Some(next.build_scope.clone()),
+                                credential_auth_type: Some(next.credential_type.clone()),
                             };
 
                             match update_flake(next.id, &request).await {

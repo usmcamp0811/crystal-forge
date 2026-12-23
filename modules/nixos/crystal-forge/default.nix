@@ -94,7 +94,7 @@
       client = {
         server_host = cfg.client.server_host;
         server_port = cfg.client.server_port;
-        private_key = toString cfg.client.private_key;
+        private_key = agentPrivateKeyPath;
       };
     }
     // lib.optionalAttrs (cfg.deployment.cache_url
@@ -273,6 +273,12 @@
   rawConfigFile = tomlFormat.generate "crystal-forge-config.toml" baseConfig;
 
   serverConfigPath = "/var/lib/crystal-forge/config.toml";
+  # Generated on first start when client.private_key is unset, like the builder API key.
+  generatedAgentKeyPath = "/var/lib/crystal-forge-agent/agent.key";
+  agentPrivateKeyPath =
+    if cfg.client.private_key != null
+    then toString cfg.client.private_key
+    else generatedAgentKeyPath;
   agentConfigPath = "/var/lib/crystal-forge-agent/config.toml";
 
   makeConfigScript = {
@@ -411,6 +417,7 @@
   #   builderScript                builder                 -> cfg.build.package
   #   agentScript                  agent                   -> cfg.client.package
   #   builder API key setup        cf-keygen               -> cf-keygen-drv
+  #   agent key setup (preStart)   cf-keygen               -> cf-keygen-drv
   #
   # INVARIANT: a script may only run binaries provided by the package it
   # references. Adding a binary invocation here requires confirming that the
@@ -2283,8 +2290,17 @@ in {
         description = "Server port";
       };
       private_key = lib.mkOption {
-        type = lib.types.path;
-        description = "Path to Ed25519 private key file";
+        type = lib.types.nullOr lib.types.path;
+        default = null;
+        description = lib.mdDoc ''
+          Path to the agent's Ed25519 private key file (base64, outside the Nix store).
+
+          If null, the agent setup generates `${generatedAgentKeyPath}` and
+          `/var/lib/crystal-forge-agent/agent.pub` with `cf-keygen` on first start
+          and prints the public key in the journal. Register that public key for
+          this system in Crystal Forge. An existing key is never replaced. The agent
+          also logs its public key at every start.
+        '';
       };
     };
     env-file = lib.mkOption {
@@ -3214,6 +3230,16 @@ in {
       preStart = ''
         mkdir -p /var/lib/crystal-forge-agent
         ${configScriptAgent}
+        ${lib.optionalString (cfg.client.private_key == null) ''
+          if [ ! -f "${generatedAgentKeyPath}" ]; then
+            # cf-keygen writes agent.key and agent.pub; umask keeps the private key 0600.
+            (umask 077 && ${pkgs.crystal-forge.default.cf-keygen-drv}/bin/cf-keygen -y -f "${generatedAgentKeyPath}")
+            chmod 644 /var/lib/crystal-forge-agent/agent.pub
+            echo "SYSTEM REGISTRATION REQUIRED: register this agent public key for this system in Crystal Forge:"
+            cat /var/lib/crystal-forge-agent/agent.pub
+          fi
+          chmod 600 "${generatedAgentKeyPath}"
+        ''}
       '';
 
       serviceConfig = {
@@ -3272,10 +3298,6 @@ in {
       {
         assertion = cfg.server.mcp.enable -> cfg.server.accessTokens.enable;
         message = "services.crystal-forge.server.mcp.enable requires services.crystal-forge.server.accessTokens.enable, because MCP authenticates only with access tokens";
-      }
-      {
-        assertion = cfg.client.enable -> (cfg.client.private_key != null);
-        message = "Crystal Forge client requires a private key file";
       }
       {
         assertion = !cfg.build.enable || cfg.build.api_mode;

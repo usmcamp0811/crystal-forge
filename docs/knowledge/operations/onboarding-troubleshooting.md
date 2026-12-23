@@ -86,8 +86,11 @@ guest outage. Parent reports are a separate pull-based observation path. See
 
 3. **Verify key pair match:**
    - Public key in Crystal Forge web UI (Systems page)
-   - Private key on target system (`/var/lib/crystal-forge/host.key`)
-   - Regenerate the key pair if needed and update both sides
+   - The key the agent uses. With `client.private_key` unset this is the self-generated
+     `/var/lib/crystal-forge-agent/agent.key`; otherwise it is the configured path.
+   - Compare the registered key with the one the agent logs at every start:
+     `sudo journalctl -u crystal-forge-agent | grep 'Agent public key'`.
+     If they differ, register the logged key with **Update Key**.
 
 4. **Check server logs for signature verification errors:**
    ```bash

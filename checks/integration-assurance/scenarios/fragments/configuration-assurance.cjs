@@ -49,6 +49,19 @@ exports.register = async ctx => {
     await form.getByRole("button", { name: assignmentSection, exact: true }).click();
     page.off("pageerror", onPageError);
     expect(pageErrors).toEqual([]);
+    if (mode === "Managed") {
+      // TASK-560: the key pair dialog opened from this form must be on top.
+      // Playwright's click fails when another layer covers the target.
+      await form.getByRole("button", { name: /^Agent identity/ }).click();
+      await form.getByRole("button", { name: "Generate keypair", exact: true }).click();
+      const keys = page.getByRole("dialog", { name: "Generated system key pair", exact: true });
+      await expect(keys).toBeVisible();
+      await ctx.screenshot("configuration-generated-keypair-over-register");
+      await keys.getByRole("button", { name: "Use Public Key", exact: true }).click();
+      await expect(keys).toHaveCount(0);
+      await expect(form).toBeVisible();
+      await expect(form.getByLabel("Agent public key *", { exact: true })).not.toHaveValue("");
+    }
     if (mode !== "External") {
       await form.getByRole("button", { name: "Cancel", exact: true }).click();
       continue;

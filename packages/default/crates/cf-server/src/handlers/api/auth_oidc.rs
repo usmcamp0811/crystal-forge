@@ -11,8 +11,8 @@ use axum::{
 };
 use openidconnect::{
     AuthorizationCode, ClientId, ClientSecret, CsrfToken, Nonce, PkceCodeChallenge, RedirectUrl,
-    Scope, TokenResponse,
-    core::{CoreAuthenticationFlow, CoreClient},
+    RequestTokenError, Scope, StandardErrorResponse, TokenResponse,
+    core::{CoreAuthenticationFlow, CoreClient, CoreErrorResponseType},
     reqwest::async_http_client,
 };
 use serde::Deserialize;
@@ -173,9 +173,19 @@ pub struct OidcCallbackParams {
 /// replacement generation.
 /// Other database failures, including username/email conflicts, remain errors.
 ///
+/// **Email**: The ID token must contain an email claim. The `email_verified`
+/// claim is tri-state: `true` and absent or `null` continue; only an explicit
+/// `false` denies login before any user or identity is created. Microsoft
+/// Entra ID never sends the claim. Accepting its absence is safe because the
+/// email never selects or links an account; identity is provider/sub/issuer.
+/// An `email_verified` value that is not a boolean fails while the
+/// `openidconnect` client parses the token response (HTTP 500,
+/// `TokenExchangeFailed`), before any user or identity is created.
+///
 /// # Errors
-/// Returns an error when flow, token, nonce, verified email, identity binding,
-/// active-user reconciliation or session creation validation fails.
+/// Returns an error when flow, token or nonce validation fails, when the email
+/// claim is missing, when the provider sends `email_verified=false`, or when
+/// identity binding, active-user reconciliation or session creation fails.
 pub async fn oidc_callback(
     Extension(oidc_state): Extension<Arc<OidcClientState>>,
     State(pool): State<PgPool>,
@@ -249,7 +259,10 @@ pub async fn oidc_callback(
         .request_async(async_http_client)
         .await
         .map_err(|e| {
-            tracing::error!("Token exchange failed: {}", e);
+            tracing::error!(
+                "Token exchange failed: {}",
+                describe_token_exchange_error(&e)
+            );
             OidcError::TokenExchangeFailed
         })?;
 
@@ -343,18 +356,23 @@ pub async fn oidc_callback(
         user_info.subject
     );
 
-    // SECURITY: Require email_verified=true before account linking/creation
-    // Prevents account takeover on providers that don't verify email addresses
     let email = user_info.email.as_ref().ok_or(OidcError::MissingEmail)?;
 
-    if !user_info.email_verified {
-        tracing::error!(
-            "Email not verified by provider (email_verified=false) - rejecting authentication"
-        );
-        return Err(OidcError::UnverifiedEmail);
+    // SECURITY: Reject only an explicit `email_verified=false`. Accept an absent
+    // claim because some providers (Microsoft Entra ID) never send it.
+    // Accepting it is safe because the account is selected by (provider, sub,
+    // issuer) below, never by email, and an email collision fails creation
+    // rather than linking. Email is profile and notification data only.
+    match user_info.email_verified {
+        Some(false) => {
+            tracing::error!(
+                "Email not verified by provider (email_verified=false) - rejecting authentication"
+            );
+            return Err(OidcError::UnverifiedEmail);
+        }
+        Some(true) => tracing::debug!("Email verified by provider"),
+        None => tracing::debug!("Provider sent no email_verified claim; email is unverified"),
     }
-
-    tracing::debug!("Email verified by provider");
 
     // SECURITY: Bind account using stable OIDC identity (sub + iss), NOT email
     // This prevents account takeover when emails are reassigned at the provider level
@@ -462,6 +480,25 @@ pub async fn oidc_callback(
     let groups = oidc_state
         .claim_extractor
         .extract_authoritative_groups(&claims.custom_claims);
+    if let Err(reason) = &groups {
+        // DIAGNOSTICS: Name the configured claim, never its values. A missing
+        // claim listed in `_claim_names` is a distributed claim (OIDC Core
+        // 5.6.2), which the provider sends instead of large group lists.
+        let roles_claim = oidc_state.config.claims.roles_claim.as_str();
+        let distributed = claims
+            .custom_claims
+            .get("_claim_names")
+            .and_then(|names| names.get(roles_claim))
+            .is_some();
+        tracing::warn!(
+            user_id = %user.id,
+            roles_claim,
+            reason = %reason,
+            distributed_claim = distributed,
+            "OIDC group evidence is missing or invalid; managed login will be denied. \
+             Check that the provider sends the configured roles claim in the ID token"
+        );
+    }
     let claims_json = serde_json::to_value(&claims.custom_claims)
         .map_err(|_| OidcError::ClaimExtractionFailed)?;
     // SECURITY: Pass invalid evidence through so the reconciler durably denies
@@ -476,8 +513,14 @@ pub async fn oidc_callback(
         &claims_json,
     )
     .await
-    .map_err(|_| {
-        tracing::warn!(user_id = %user.id, "OIDC entitlement reconciliation failed");
+    .map_err(|error| {
+        // Reconciler errors carry fixed reasons and database errors, not claim
+        // values or credentials. `{:#}` keeps the whole context chain.
+        tracing::warn!(
+            user_id = %user.id,
+            error = %format!("{error:#}"),
+            "OIDC entitlement reconciliation failed"
+        );
         OidcError::EntitlementReconciliationFailed
     })? {
         ReconciliationOutcome::Reconciled => {}
@@ -518,6 +561,36 @@ pub async fn oidc_callback(
         .append(header::SET_COOKIE, session_cookies.csrf_cookie);
 
     Ok(response)
+}
+
+/// Describes a failed authorization-code exchange for the server log.
+///
+/// The library's own message for a provider error is only "Server returned
+/// error response". This adds the OAuth `error` code and `error_description`
+/// (for Microsoft Entra ID, an `AADSTS` code with trace and correlation IDs),
+/// which identify causes such as a reused or expired code or a bad client
+/// secret.
+///
+/// SECURITY: Never include a response body. A body that fails to parse can
+/// hold access or ID tokens, so a parse failure reports only the JSON path.
+fn describe_token_exchange_error<RE: std::error::Error + 'static>(
+    error: &RequestTokenError<RE, StandardErrorResponse<CoreErrorResponseType>>,
+) -> String {
+    match error {
+        RequestTokenError::ServerResponse(response) => format!(
+            "provider returned error={} description={}",
+            response.error(),
+            response
+                .error_description()
+                .map_or("(none)", String::as_str)
+        ),
+        RequestTokenError::Request(source) => format!("token request failed: {source}"),
+        RequestTokenError::Parse(source, _body) => format!(
+            "token response could not be parsed at path `{}`",
+            source.path()
+        ),
+        RequestTokenError::Other(message) => format!("token exchange failed: {message}"),
+    }
 }
 
 // The typed conflict comes only from the exact key recheck under the creation
@@ -708,6 +781,29 @@ impl IntoResponse for OidcError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_exchange_error_names_the_provider_error_code_and_description() {
+        let error: RequestTokenError<std::io::Error, _> =
+            RequestTokenError::ServerResponse(StandardErrorResponse::new(
+                CoreErrorResponseType::InvalidGrant,
+                Some("AADSTS54005: OAuth2 Authorization code was already redeemed.".to_string()),
+                None,
+            ));
+        assert_eq!(
+            describe_token_exchange_error(&error),
+            "provider returned error=invalid_grant \
+             description=AADSTS54005: OAuth2 Authorization code was already redeemed."
+        );
+
+        let error: RequestTokenError<std::io::Error, _> = RequestTokenError::ServerResponse(
+            StandardErrorResponse::new(CoreErrorResponseType::InvalidClient, None, None),
+        );
+        assert_eq!(
+            describe_token_exchange_error(&error),
+            "provider returned error=invalid_client description=(none)"
+        );
+    }
 
     #[test]
     fn oidc_state_cookie_uses_host_prefix_in_secure_context() {

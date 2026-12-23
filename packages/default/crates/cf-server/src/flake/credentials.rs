@@ -85,6 +85,21 @@ impl FlakeCredentialEnv {
         self.ssh_key_path.is_some()
     }
 
+    /// Returns why these credentials cannot authenticate to `repo_url`.
+    ///
+    /// See [`credential_url_mismatch`]. The reason never contains the URL, so
+    /// it is safe for evaluation logs, which redact repository URLs.
+    pub fn url_mismatch_reason(&self, repo_url: &str) -> Option<&'static str> {
+        let auth_type = if self.ssh_key_path.is_some() {
+            "ssh_key"
+        } else if self.netrc_path.is_some() {
+            "pat"
+        } else {
+            return None;
+        };
+        credential_url_mismatch(auth_type, repo_url).map(|mismatch| mismatch.reason)
+    }
+
     /// Apply credential environment variables to a `git` command.
     ///
     /// Sets:
@@ -295,6 +310,235 @@ fn extract_repo_host(repo_url: &str) -> Option<String> {
     }
 
     None
+}
+
+/// How `git` reaches a repository URL. This decides which credential it uses.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RepoTransport {
+    /// `ssh://`, `git+ssh://` or scp-like `user@host:path`. Only SSH keys apply.
+    Ssh,
+    /// `http(s)://`, `git+http(s)://` or a `github:`/`gitlab:`/`sourcehut:`
+    /// shorthand. Only netrc (token or password) credentials apply.
+    Https,
+    /// Any other form, such as `path:` or `file://`. Not checked.
+    Other,
+}
+
+const HTTPS_FAMILY_PREFIXES: [&str; 7] = [
+    "https://",
+    "http://",
+    "git+https://",
+    "git+http://",
+    "github:",
+    "gitlab:",
+    "sourcehut:",
+];
+
+fn repo_transport(repo_url: &str) -> RepoTransport {
+    let url = repo_url.trim();
+    let lower = url.to_ascii_lowercase();
+    if lower.starts_with("ssh://") || lower.starts_with("git+ssh://") {
+        return RepoTransport::Ssh;
+    }
+    if HTTPS_FAMILY_PREFIXES
+        .iter()
+        .any(|prefix| lower.starts_with(prefix))
+    {
+        return RepoTransport::Https;
+    }
+    // scp-like syntax: `user@host:path` with no scheme.
+    if !url.contains("://")
+        && let Some((user_host, path)) = url.split_once(':')
+        && user_host.contains('@')
+        && !path.is_empty()
+    {
+        return RepoTransport::Ssh;
+    }
+    RepoTransport::Other
+}
+
+/// A flake credential that `git` cannot use with the flake's repository URL.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CredentialUrlMismatch {
+    /// Fixed explanation. It never contains the URL or a credential.
+    pub reason: &'static str,
+    /// A repository URL that matches the credential, when one can be derived.
+    /// The operator must apply it; Crystal Forge never rewrites the URL.
+    pub suggested_repo_url: Option<String>,
+}
+
+impl CredentialUrlMismatch {
+    /// Returns the reason followed by the suggested URL, for API responses.
+    pub fn message(&self) -> String {
+        match &self.suggested_repo_url {
+            Some(url) => format!("{} Suggested repository URL: {url}", self.reason),
+            None => self.reason.to_string(),
+        }
+    }
+}
+
+const SSH_KEY_NEEDS_SSH_URL: &str = "SSH key credentials work only with an SSH repository URL \
+(git@<host>:<owner>/<repo>.git or git+ssh://git@<host>/<owner>/<repo>). Git ignores the key \
+for HTTPS and github:/gitlab: URLs, and fetches fail with \"could not read Username\". \
+Change the repository URL to the SSH form, or use a token (pat) credential.";
+
+const NETRC_NEEDS_HTTPS_URL: &str = "Token and username/password credentials work only with an \
+HTTPS repository URL (https://<host>/<owner>/<repo>). Git ignores them for SSH URLs. Change \
+the repository URL to the HTTPS form, or use an SSH key credential.";
+
+/// Checks that a credential type can authenticate to a repository URL.
+///
+/// `ssh_key` needs an SSH URL; `pat` and `username_password` need an HTTPS
+/// URL. `none`, unknown types and other URL forms return `None`. The server
+/// calls this before saving credentials or a changed URL, and before fetching.
+pub fn credential_url_mismatch(auth_type: &str, repo_url: &str) -> Option<CredentialUrlMismatch> {
+    let auth_type = auth_type.trim().parse::<FlakeCredentialAuthType>().ok()?;
+    match (auth_type, repo_transport(repo_url)) {
+        (FlakeCredentialAuthType::SshKey, RepoTransport::Https) => Some(CredentialUrlMismatch {
+            reason: SSH_KEY_NEEDS_SSH_URL,
+            suggested_repo_url: suggested_ssh_url(repo_url),
+        }),
+        (
+            FlakeCredentialAuthType::Pat | FlakeCredentialAuthType::UsernamePassword,
+            RepoTransport::Ssh,
+        ) => Some(CredentialUrlMismatch {
+            reason: NETRC_NEEDS_HTTPS_URL,
+            suggested_repo_url: suggested_https_url(repo_url),
+        }),
+        _ => None,
+    }
+}
+
+/// Derives `git@<host>:<path>` from an HTTPS-family URL, or `None` if unsure.
+fn suggested_ssh_url(repo_url: &str) -> Option<String> {
+    let url = repo_url.trim();
+    for (prefix, host) in [
+        ("github:", "github.com"),
+        ("gitlab:", "gitlab.com"),
+        ("sourcehut:", "git.sr.ht"),
+    ] {
+        if let Some(rest) = url.strip_prefix(prefix) {
+            // Shorthand is owner/repo[/ref][?params]; the ref is not part of the URL.
+            let path = rest.split(['?', '#']).next()?;
+            let mut parts = path.split('/').filter(|part| !part.is_empty());
+            let (owner, repo) = (parts.next()?, parts.next()?);
+            let suffix = if host == "git.sr.ht" { "" } else { ".git" };
+            return Some(format!("git@{host}:{owner}/{repo}{suffix}"));
+        }
+    }
+    let parsed = Url::parse(url.strip_prefix("git+").unwrap_or(url)).ok()?;
+    if parsed.port().is_some() {
+        return None;
+    }
+    let host = parsed.host_str()?;
+    let path = parsed.path().trim_matches('/');
+    (!path.is_empty()).then(|| format!("git@{host}:{path}"))
+}
+
+/// Derives `https://<host>/<path>` from an SSH URL, or `None` if unsure.
+fn suggested_https_url(repo_url: &str) -> Option<String> {
+    let url = repo_url.trim();
+    let (host, path) = if url.contains("://") {
+        let parsed = Url::parse(url.strip_prefix("git+").unwrap_or(url)).ok()?;
+        (
+            parsed.host_str()?.to_string(),
+            parsed.path().trim_matches('/').to_string(),
+        )
+    } else {
+        let (user_host, path) = url.split_once(':')?;
+        let host = user_host
+            .rsplit_once('@')
+            .map_or(user_host, |(_, host)| host);
+        (host.to_string(), path.trim_matches('/').to_string())
+    };
+    (!host.is_empty() && !path.is_empty()).then(|| format!("https://{host}/{path}"))
+}
+
+#[cfg(test)]
+mod credential_url_tests {
+    use super::*;
+
+    #[test]
+    fn ssh_key_with_https_family_url_is_rejected_with_an_ssh_suggestion() {
+        for (url, suggestion) in [
+            (
+                "https://github.com/ata/nix-config.git",
+                Some("git@github.com:ata/nix-config.git"),
+            ),
+            (
+                "git+https://gitlab.com/group/sub/repo",
+                Some("git@gitlab.com:group/sub/repo"),
+            ),
+            (
+                "github:ata/nix-config/main",
+                Some("git@github.com:ata/nix-config.git"),
+            ),
+            (
+                "gitlab:usmcamp0811/dotfiles?ref=nixos",
+                Some("git@gitlab.com:usmcamp0811/dotfiles.git"),
+            ),
+            ("https://git.example.com:8443/team/repo", None),
+        ] {
+            let mismatch = credential_url_mismatch("ssh_key", url).expect(url);
+            assert_eq!(mismatch.reason, SSH_KEY_NEEDS_SSH_URL, "{url}");
+            assert_eq!(mismatch.suggested_repo_url.as_deref(), suggestion, "{url}");
+        }
+    }
+
+    #[test]
+    fn netrc_credentials_with_ssh_url_are_rejected_with_an_https_suggestion() {
+        for auth_type in ["pat", "username_password"] {
+            for (url, suggestion) in [
+                (
+                    "git@github.com:ata/nix-config.git",
+                    "https://github.com/ata/nix-config.git",
+                ),
+                (
+                    "git+ssh://git@gitlab.com/group/repo",
+                    "https://gitlab.com/group/repo",
+                ),
+                (
+                    "ssh://git@host.example/repo.git",
+                    "https://host.example/repo.git",
+                ),
+            ] {
+                let mismatch = credential_url_mismatch(auth_type, url).expect(url);
+                assert_eq!(mismatch.reason, NETRC_NEEDS_HTTPS_URL, "{url}");
+                assert_eq!(mismatch.suggested_repo_url.as_deref(), Some(suggestion));
+            }
+        }
+    }
+
+    #[test]
+    fn matching_unknown_or_unchecked_combinations_are_accepted() {
+        for (auth_type, url) in [
+            ("ssh_key", "git@github.com:ata/nix-config.git"),
+            ("ssh_key", "git+ssh://git@github.com/ata/nix-config"),
+            ("pat", "https://github.com/ata/nix-config.git"),
+            ("pat", "github:ata/nix-config"),
+            ("none", "git@github.com:ata/nix-config.git"),
+            ("unknown", "https://github.com/ata/nix-config.git"),
+            ("ssh_key", "path:/srv/flake"),
+        ] {
+            assert_eq!(
+                credential_url_mismatch(auth_type, url),
+                None,
+                "{auth_type} {url}"
+            );
+        }
+    }
+
+    #[test]
+    fn message_appends_the_suggestion_and_the_reason_never_contains_the_url() {
+        let mismatch =
+            credential_url_mismatch("ssh_key", "https://github.com/ata/private.git").unwrap();
+        assert!(!mismatch.reason.contains("ata/private"));
+        assert!(
+            mismatch
+                .message()
+                .ends_with("Suggested repository URL: git@github.com:ata/private.git")
+        );
+    }
 }
 
 #[cfg(test)]
