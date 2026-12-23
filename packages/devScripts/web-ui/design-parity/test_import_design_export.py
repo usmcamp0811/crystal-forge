@@ -77,6 +77,94 @@ class NormalizeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'Missing resource'):
             importer.normalize(bundle(html(f'<script src="{A}"></script>'), {}))
 
+    def test_named_scripts_inline_and_named_assets_are_returned(self):
+        png = dict(mime="image/png", compressed=False,
+                   data=base64.b64encode(b"\x89PNG-bytes").decode())
+        template = html(f'<img src="components/logo.png"><script src="{A}"></script>')
+        named = [{"id": "packed-file:app.jsx", "uuid": A},
+                 {"id": "packed-file:components/logo.png", "uuid": B}]
+        result, assets = importer.normalize_export(
+            bundle(template, {A: resource('app();'), B: png}, ext_resources=named))
+        self.assertIn('app();', result)
+        self.assertIn('<img src="components/logo.png">', result)
+        self.assertEqual(assets, {"components/logo.png": b"\x89PNG-bytes"})
+        # Same bytes when named sections change order.
+        again, _ = importer.normalize_export(
+            bundle(template, {B: png, A: resource('app();')}, ext_resources=named[::-1]))
+        self.assertEqual(result, again)
+        # normalize() returns only HTML, so it refuses to drop the asset.
+        with self.assertRaisesRegex(ValueError, 'file assets'):
+            importer.normalize(bundle(template, {A: resource('app();'), B: png},
+                                      ext_resources=named))
+        # Named scripts alone still normalize.
+        self.assertEqual(importer.normalize(bundle(
+            html(f'<script src="{A}"></script>'), {A: resource('app();')},
+            ext_resources=[named[0]])), importer.normalize(bundle(
+                html(f'<script src="{A}"></script>'), {A: resource('app();')})))
+
+    def test_integrity_is_verified_before_inlining(self):
+        code = 'vendored();\n'
+        digest = base64.b64encode(importer.hashlib.sha384(code.encode()).digest()).decode()
+        opening = f'<script src="{A}" integrity="sha384-{digest}" crossorigin="anonymous"></script>'
+        result = importer.normalize(bundle(html(opening), {A: resource(code)}))
+        self.assertIn('vendored();', result)
+        self.assertNotIn('integrity=', result)
+        self.assertIn('crossorigin="anonymous"', result)
+        for bad in (f'sha384-{"A" * 64}', 'md5-abc', ''):
+            with self.subTest(integrity=bad), self.assertRaisesRegex(ValueError, 'integrity'):
+                importer.normalize(bundle(
+                    html(f'<script src="{A}" integrity="{bad}"></script>'),
+                    {A: resource(code)}))
+        with self.assertRaisesRegex(ValueError, 'external-only'):
+            importer.normalize(bundle(html(f'<script async src="{A}"></script>'),
+                                      {A: resource(code)}))
+
+    def test_embedded_library_maps_back_to_reference_cdn_tag(self):
+        cdn = ('<script src="https://unpkg.com/react@18.3.1/umd/react.development.js" '
+               'integrity="sha384-REF" crossorigin="anonymous">')
+        tags = importer.cdn_script_tags(html(cdn + '</script>'))
+        self.assertEqual(tags, {'sha384-REF': cdn})
+        # The embedded copy carries the same (here unverifiable) integrity value.
+        embedded = f'<script src="{A}" integrity="sha384-REF" crossorigin="anonymous"></script>'
+        result = importer.normalize(bundle(html(embedded), {A: resource('react();')}), tags)
+        self.assertIn(cdn + '</script>', result)
+        self.assertNotIn('react();', result)
+        # Without the reference the mismatching hash still fails.
+        with self.assertRaisesRegex(ValueError, 'integrity'):
+            importer.normalize(bundle(html(embedded), {A: resource('react();')}))
+        with self.assertRaisesRegex(ValueError, 'Ambiguous'):
+            importer.cdn_script_tags(html(cdn + '</script>' + cdn.replace('react.development', 'other')
+                                          + '</script>'))
+
+    def test_unsafe_or_unresolved_named_resources(self):
+        png = dict(mime="image/png", compressed=False, data=base64.b64encode(b"x").decode())
+        cases = [
+            [{"id": "packed-file:../escape.png", "uuid": B}],
+            [{"id": "packed-file:/abs.png", "uuid": B}],
+            [{"id": "packed-file:a//b.png", "uuid": B}],
+            [{"id": "packed-file:a\\b.png", "uuid": B}],
+            [{"id": "other:logo.png", "uuid": B}],
+            [{"id": "packed-file:logo.png", "uuid": "00000000-0000-0000-0000-000000000009"}],
+            [{"id": "packed-file:logo.png", "uuid": B, "extra": 1}],
+            [{"id": "packed-file:logo.png", "uuid": B}, {"id": "packed-file:logo.png", "uuid": B}],
+            {"id": "packed-file:logo.png", "uuid": B},
+        ]
+        for named in cases:
+            with self.subTest(named=named), self.assertRaises(ValueError):
+                importer.normalize_export(bundle(html(''), {B: png}, ext_resources=named))
+        # An unnamed asset and an asset used as a script source both fail.
+        with self.assertRaises(ValueError):
+            importer.normalize_export(bundle(html(''), {B: png}))
+        with self.assertRaises(ValueError):
+            importer.normalize_export(bundle(
+                html(f'<script src="{B}"></script>'), {B: png},
+                ext_resources=[{"id": "packed-file:logo.png", "uuid": B}]))
+        # Script-only MIME types other than images stay unsupported.
+        with self.assertRaises(ValueError):
+            importer.normalize_export(bundle(
+                html(''), {B: {**png, 'mime': 'text/css'}},
+                ext_resources=[{"id": "packed-file:site.css", "uuid": B}]))
+
     def test_unsupported_or_malformed_shapes(self):
         cases = [
             bundle(html(''), {}, ext_resources=["external"]),

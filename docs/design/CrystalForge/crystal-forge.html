@@ -1,5 +1,261 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark"><head>
+<html lang="en" data-theme="dark"><head><script data-packed-page="crystal-forge.html">(function () {
+var me = document.currentScript, page = me.getAttribute('data-packed-page'), modules = me.hasAttribute('data-packed-modules');
+me.remove();
+var ROOT = 'https://packed.invalid/', ID = 'packed-file:', files = Object.create(null), blobs = window.__resourceBlobs || {}, any = false;
+Object.keys(window.__resources || {}).forEach(function (k) { if (k.indexOf(ID) === 0) { files[k.slice(ID.length)] = window.__resources[k]; any = true; } });
+var enc = function (p) { return p.split('/').map(encodeURIComponent).join('/'); };
+var spell = function (p) { return p.replace(/[%?#\\\t\n\r]/g, encodeURIComponent); };
+var dec = function (s) { try { return decodeURIComponent(s); } catch (e) { return s; } };
+var base = ROOT + spell(page), here = location.href.split(/[?#]/)[0], depth = page.split('/').length - 1, served = /^https?:$/.test(location.protocol);
+var baseTag = document.querySelector('base[href]');
+try { if (baseTag) base = new URL(baseTag.getAttribute('href'), base).href; } catch (e) {}
+var folders = [];
+try { for (var up = './'; folders.length <= depth; up += '../') folders.push([new URL(up, here).href, new URL(up, ROOT + spell(page)).href]); } catch (e) {}
+var moved = function (s, from) { for (var i = 0; i < folders.length; i += 1) if (s.indexOf(folders[i][from]) === 0) return folders[i][1 - from] + s.slice(folders[i][from].length); return s; };
+
+var named = function (v) {
+var s = String(v), u;
+if (/^(data|blob|about|javascript):/i.test(s)) return null;
+s = s.trim();
+if (s === '' || s.charAt(0) === '#' || s.split(/[?#]/)[0] === here) return null;
+try { u = new URL(moved(s, 0), base); } catch (e) { return null; }
+return u.href.indexOf(ROOT) === 0 ? { path: u.pathname.slice(1).split('/').map(dec).join('/'), search: u.search, hash: u.hash } : null;
+};
+var one = function (v) { var n = v == null ? null : named(v), u = n && files[n.path]; return u ? u + n.hash : v; };
+var linked = folders.length > 0 && window.__packedPages;
+var at = function (path, search, hash) { return here + (path === page && page === linked.first ? search : '?__page=' + encodeURIComponent(path) + search.replace('?', '&')) + hash; };
+var toPage = function (v) {
+var n = linked && v != null ? named(v) : null, path = n && n.path.replace(/(^|\/)$/, '$1index.html');
+return n && (path === linked.first || linked.others.indexOf(path) >= 0) ? at(path, n.search, n.hash) : v;
+};
+document.querySelectorAll('meta[data-packed-refresh]').forEach(function (m) {
+var again = document.createElement('meta');
+again.httpEquiv = 'refresh';
+again.content = m.content.replace(/(url\s*=\s*["']?)([^"']*)/i, function (all, lead, to) { return lead + toPage(to); });
+m.replaceWith(again);
+});
+var set = function (v) { return String(v).split(',').map(function (part) { return part.replace(/\S+/, one); }).join(','); };
+var css = function (v) {
+var s = String(v);
+return s.indexOf('url(') < 0 && s.indexOf('@import') < 0 && s.indexOf('image-set(') < 0 ? v : s.replace(/url\(\s*(?:"([^"]*)"|'([^']*)'|([^"'()\s][^()]*))\s{0,9}\)|(@import\s+|image-set\(\s*|x\s*,\s*)(?:"([^"]*)"|'([^']*)')/gi, function (m, a, b, c, lead, d, e) {
+var was = (a || b || c || d || e || '').trim(), now = one(was);
+return now === was ? m : (lead || '') + 'url("' + now + '")';
+});
+};
+
+var nativeFetch = window.fetch;
+window.fetch = function (input, init) {
+var req = input instanceof Request, method = String((init && init.method) || (req && input.method) || 'GET').toUpperCase();
+var n = method === 'GET' || method === 'HEAD' ? named(req ? input.url : input) : null, u = n && files[n.path], blob = u && blobs[u];
+if (blob) return Promise.resolve(new Response(method === 'HEAD' ? null : blob, { headers: { 'content-type': blob.type, 'content-length': String(blob.size) } }));
+if (u) return nativeFetch.call(window, u);
+if (n && (!served || String(req ? input.url : input).indexOf(ROOT) === 0)) return Promise.resolve(new Response('', { status: 404 }));
+return nativeFetch.apply(window, arguments);
+};
+
+if (any || linked) {
+var open = XMLHttpRequest.prototype.open;
+XMLHttpRequest.prototype.open = function (method, url) {
+var args = Array.prototype.slice.call(arguments);
+if (/^get$/i.test(method)) args[1] = one(url);
+return open.apply(this, args);
+};
+[['Worker', 0, one], ['SharedWorker', 0, one], ['Audio', 0, one], ['FontFace', 1, function (v) { return typeof v === 'string' ? css(v) : v; }]].forEach(function (c) {
+if (typeof window[c[0]] === 'function') window[c[0]] = new Proxy(window[c[0]], { construct: function (t, args, made) { if (args.length > c[1]) args[c[1]] = c[2](args[c[1]]); return Reflect.construct(t, args, made); } });
+});
+
+var ATTRS = { img: { src: one, srcset: set }, source: { src: one, srcset: set }, video: { src: one, poster: one }, audio: { src: one }, track: { src: one }, script: { src: one }, link: { href: one, imagesrcset: set },
+iframe: { src: toPage }, input: { src: one }, embed: { src: one }, object: { data: one }, image: { href: one, 'xlink:href': one }, use: { href: one, 'xlink:href': one }, feImage: { href: one, 'xlink:href': one } };
+var TAGS = Object.keys(ATTRS).join(',') + ',style,[style*="url("]';
+var rule = function (el, name) { var n = String(name).toLowerCase(), a = Object.prototype.hasOwnProperty.call(ATTRS, el.localName) ? ATTRS[el.localName] : null; return n === 'style' ? css : a && Object.prototype.hasOwnProperty.call(a, n) ? a[n] : null; };
+var setAttr = Element.prototype.setAttribute, setAttrNS = Element.prototype.setAttributeNS;
+Element.prototype.setAttribute = function (name, value) { var r = rule(this, name); return r && arguments.length > 1 ? setAttr.call(this, name, r(value)) : setAttr.apply(this, arguments); };
+Element.prototype.setAttributeNS = function (ns, name, value) { var r = rule(this, name); return r && arguments.length > 2 ? setAttrNS.call(this, ns, name, r(value)) : setAttrNS.apply(this, arguments); };
+var around = function (proto, prop, wrap) { var d = proto && Object.getOwnPropertyDescriptor(proto, prop); if (d && d.set) { d.set = wrap(d.set); Object.defineProperty(proto, prop, d); } };
+[['HTMLImageElement', 'src', one], ['HTMLImageElement', 'srcset', set], ['HTMLSourceElement', 'src', one], ['HTMLSourceElement', 'srcset', set], ['HTMLMediaElement', 'src', one], ['HTMLVideoElement', 'poster', one],
+['HTMLTrackElement', 'src', one], ['HTMLScriptElement', 'src', one], ['HTMLLinkElement', 'href', one], ['HTMLIFrameElement', 'src', toPage], ['HTMLInputElement', 'src', one], ['HTMLEmbedElement', 'src', one], ['HTMLObjectElement', 'data', one]].forEach(function (p) {
+around(window[p[0]] && window[p[0]].prototype, p[1], function (native) { return function (v) { native.call(this, p[2](v)); }; });
+});
+
+var fix = function (el) {
+var i, a, r, now;
+if (el.localName === 'style') for (i = 0; i < el.childNodes.length; i += 1) { a = el.childNodes[i]; if (a.nodeType === 3 && (now = css(a.data)) !== a.data) a.data = now; }
+for (i = 0; i < el.attributes.length; i += 1) { a = el.attributes[i]; r = rule(el, a.name); if (r && (now = r(a.value)) !== a.value) a.value = now; }
+};
+var fixAll = function (n) {
+if (!n || !n.querySelectorAll) return;
+if (n.nodeType === 1) fix(n);
+for (var all = n.querySelectorAll(TAGS), i = 0; i < all.length; i += 1) fix(all[i]);
+};
+var watcher = new MutationObserver(function (records) {
+var changed = new Set();
+records.forEach(function (m) {
+var t = m.target.nodeType === 3 ? m.target.parentNode : m.target;
+if (t && t.nodeType === 1 && (m.type === 'attributes' || t.localName === 'style')) changed.add(t);
+for (var i = 0; i < m.addedNodes.length; i += 1) fixAll(m.addedNodes[i]);
+});
+changed.forEach(fix);
+});
+var WATCH = { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ['style'] };
+watcher.observe(document, WATCH);
+var attachShadow = Element.prototype.attachShadow;
+Element.prototype.attachShadow = function () { var root = attachShadow.apply(this, arguments); watcher.observe(root, WATCH); return root; };
+[Element.prototype, ShadowRoot.prototype].forEach(function (proto) { around(proto, 'innerHTML', function (native) { return function (v) { native.call(this, v); fixAll(this); }; }); });
+var adjacent = Element.prototype.insertAdjacentHTML;
+Element.prototype.insertAdjacentHTML = function () { adjacent.apply(this, arguments); if (!this.isConnected) fixAll(this.parentNode || this); };
+['appendChild', 'insertBefore'].forEach(function (m) {
+var native = Node.prototype[m];
+Node.prototype[m] = function (node) { if (node && (node.localName === 'link' || node.localName === 'script')) fix(node); return native.apply(this, arguments); };
+});
+['insertRule', 'replace', 'replaceSync'].forEach(function (m) {
+var native = CSSStyleSheet.prototype[m];
+if (native) CSSStyleSheet.prototype[m] = function () { var args = Array.prototype.slice.call(arguments); if (args.length > 0) args[0] = css(args[0]); return native.apply(this, args); };
+});
+fixAll(document);
+
+var shows = function (type) { return /^(image\/|video\/|audio\/|text\/plain)/.test(type) || (/^application\/pdf/.test(type) && window.navigator.pdfViewerEnabled !== false); };
+var follow = function (e) {
+var a = e.composedPath().filter(function (n) { return (n.localName === 'a' || n.localName === 'area') && n.hasAttribute('href'); })[0];
+var was = a && !e.defaultPrevented && a.getAttribute('href'), to = was && toPage(was), name = null;
+if (!was) return;
+if (to === was) { to = one(was); name = a.getAttribute('download'); }
+if (to === was) return;
+var saves = to.indexOf('blob:') === 0 && !name && (name === '' || !shows((blobs[to.split('#')[0]] || {}).type));
+setAttr.call(a, 'href', to);
+if (saves) setAttr.call(a, 'download', named(was).path.split('/').pop());
+setTimeout(function () { setAttr.call(a, 'href', was); if (saves) { if (name === null) a.removeAttribute('download'); else setAttr.call(a, 'download', name); } }, 0);
+};
+var lastly = function (type, then) { window.addEventListener(type, function () { window.addEventListener(type, then, { once: true }); setTimeout(function () { window.removeEventListener(type, then); }, 0); }, true); };
+['click', 'auxclick', 'contextmenu'].forEach(function (type) { lastly(type, follow); });
+['stopPropagation', 'stopImmediatePropagation'].forEach(function (m) {
+var native = Event.prototype[m];
+Event.prototype[m] = function () { if (this.type === 'click' || this.type === 'auxclick') follow(this); return native.call(this); };
+});
+var click = HTMLElement.prototype.click;
+HTMLElement.prototype.click = function () { if (!this.isConnected) this.addEventListener('click', follow, { once: true }); return click.call(this); };
+var openWindow = window.open;
+window.open = function (url) { var args = Array.prototype.slice.call(arguments); if (url) args[0] = one(toPage(url)); return openWindow.apply(window, args); };
+lastly('submit', function (e) {
+var f = e.target, by = e.submitter, action = (by && by.getAttribute('formaction')) || Element.prototype.getAttribute.call(f, 'action') || page.split('/').pop();
+var query = /^post$/i.test(Element.prototype.getAttribute.call(f, 'method')) ? '' : '?' + new URLSearchParams(new FormData(f, by)), wanted = action.split(/[?#]/)[0] + query, to = toPage(wanted);
+if (e.defaultPrevented || to === wanted || /^dialog$/i.test(Element.prototype.getAttribute.call(f, 'method'))) return;
+e.preventDefault();
+openWindow.call(window, to, Element.prototype.getAttribute.call(f, 'target') || '_self');
+});
+var staying = function (url) { var u = new URL(url, location.href); return u.href.split(/[?#]/)[0] === here && !u.searchParams.has('__page') && page !== linked.first ? at(page, u.search, u.hash) : toPage(url); };
+if (linked && window.navigation) window.navigation.addEventListener('navigate', function (e) {
+var to = staying(e.destination.url);
+if (to === e.destination.url || !e.cancelable || e.destination.sameDocument || e.navigationType === 'traverse') return;
+e.preventDefault();
+setTimeout(function () { location[e.navigationType === 'replace' ? 'replace' : 'assign'](to); }, 0);
+});
+if (linked) ['pushState', 'replaceState'].forEach(function (m) {
+var native = history[m];
+history[m] = function (state, title, url) { return url == null ? native.apply(history, arguments) : native.call(history, state, title, staying(url)); };
+});
+
+if (modules) {
+var tag = document.querySelector('script[type="importmap" i]'), map = {};
+try { map = (tag && JSON.parse(tag.textContent)) || {}; } catch (e) {}
+var point = function (specifiers) {
+Object.keys(specifiers || {}).forEach(function (k) {
+var to = specifiers[k], n = typeof to === 'string' ? named(to) : null;
+if (n && /\/$/.test(k)) Object.keys(files).forEach(function (p) { var rest = p.slice(n.path.length); [k + rest, k + enc(rest)].forEach(function (key) { if (p.indexOf(n.path) === 0 && !(key in specifiers)) specifiers[key] = files[p]; }); });
+else if (n) specifiers[k] = one(to);
+});
+};
+map.imports = map.imports || {};
+point(map.imports);
+Object.keys(map.scopes || {}).forEach(function (s) { point(map.scopes[s]); });
+Object.keys(files).forEach(function (p) {
+if (!/\.(m?js|json|css)$/i.test(p)) return;
+var parts = spell(p).split('/');
+parts.forEach(function (_, n) {
+var spelt = new URL(ROOT + parts.map(function (s, i) { return i < n ? s.replace(/'/g, '%27') : s; }).join('/')).href;
+map.imports[spelt] = map.imports[moved(spelt, 1)] = files[p];
+});
+});
+if (tag) tag.textContent = JSON.stringify(map);
+else { tag = document.createElement('script'); tag.type = 'importmap'; tag.textContent = JSON.stringify(map); document.head.appendChild(tag); }
+}
+}
+
+var state = 'loading', loaded = document.readyState === 'complete', parsed = false;
+var complete = function () { become('complete'); delete document.readyState; };
+window.addEventListener('DOMContentLoaded', function (e) { if (e.isTrusted) e.stopImmediatePropagation(); });
+window.addEventListener('load', function (e) {
+if (!e.isTrusted) return;
+loaded = true;
+if (parsed) return complete();
+var handler = window.onload;
+window.onload = null;
+setTimeout(function () { if (window.onload === null) window.onload = handler; }, 0);
+}, true);
+var waiting = [];
+window.addEventListener = function (type) { if (!parsed && type === 'load' && (!this || this === window)) waiting.push(arguments); else EventTarget.prototype.addEventListener.apply(this || window, arguments); };
+window.removeEventListener = function (type, fn) { waiting = waiting.filter(function (a) { return a[0] !== type || a[1] !== fn; }); EventTarget.prototype.removeEventListener.apply(this || window, arguments); };
+document.addEventListener('readystatechange', function (e) { if (e.isTrusted) e.stopImmediatePropagation(); }, true);
+Object.defineProperty(document, 'readyState', { configurable: true, get: function () { return state; } });
+var become = function (s) { state = s; document.dispatchEvent(new Event('readystatechange')); };
+if (document.body && document.body.hasAttribute('onload')) document.body.setAttribute('onload', document.body.getAttribute('onload'));
+document.querySelectorAll('script[data-packed-spot]').forEach(function (s) { var spot = document.querySelector('template[data-packed-spot="' + s.getAttribute('data-packed-spot') + '"]'); s.removeAttribute('data-packed-spot'); if (spot) spot.replaceWith(s); });
+document.querySelectorAll('script[data-packed-step]').forEach(function (s) { document.head.appendChild(s); });
+Array.prototype.forEach.call(document.scripts, function (s) { s.replaceWith = function (n) { if (s.isConnected) Element.prototype.replaceWith.call(s, n); else (document.body || document.head).appendChild(n); }; });
+var typed = Element.prototype.setAttribute;
+Element.prototype.setAttribute = function (name, value) { if (state !== 'complete' && this.localName === 'script' && name === 'type' && value === 'module') this.async = false; return typed.apply(this, arguments); };
+
+var readyBabel = function () {
+var B = window.Babel;
+var run = B && B.transformScriptTags;
+if (run) B.transformScriptTags = function () { B.transformScriptTags = run; };
+var plugins = window.Babel && /^7\./.test(window.Babel.version) && window.Babel.availablePlugins;
+if (!plugins) return;
+var kept = [plugins['transform-class-properties'] ? 'transform-class-properties' : 'proposal-class-properties', 'transform-flow-strip-types'].filter(function (p) { return plugins[p]; }).join(',');
+var plain = function (preset) { return /^(react|flow|typescript|es2016|es2017|)$/.test(preset.trim()); };
+for (var s = document.querySelectorAll('script[data-presets]:not([data-plugins])'), i = 0; kept && i < s.length; i += 1) {
+if (/^text\/(babel|jsx)$/.test(s[i].type.split(';')[0]) && s[i].getAttribute('data-presets').split(',').every(plain)) s[i].setAttribute('data-plugins', kept);
+}
+};
+var finish = function () {
+var waits = Array.prototype.filter.call(document.querySelectorAll('img'), function (i) { return !i.complete && i.loading !== 'lazy'; }).map(function (i) {
+return new Promise(function (done) { i.addEventListener('load', done); i.addEventListener('error', done); });
+});
+Promise.race([Promise.all(waits), new Promise(function (done) { setTimeout(done, 5000); })]).then(function () {
+complete();
+window.dispatchEvent(new Event('load'));
+});
+};
+var wroteAfter = null, writer = null;
+document.write = document.writeln = function () {
+var at = document.currentScript, made = document.createRange().createContextualFragment(Array.prototype.join.call(arguments, ''));
+if (at !== writer) { writer = wroteAfter = at; }
+if (fixAll) fixAll(made);
+made.querySelectorAll('script').forEach(function (s) {
+s.async = false;
+if (s.src.indexOf('blob:') === 0 && s.type !== 'module') try { var x = new XMLHttpRequest(); x.open('GET', s.src, false); x.send(); s.removeAttribute('src'); s.textContent = x.responseText; } catch (e) {}
+});
+var end = made.lastChild, inHead = wroteAfter && wroteAfter.parentNode === document.head;
+if (inHead && made.querySelector(':not(script, link, style, meta, title, base)')) document.body.prepend(made);
+else if (wroteAfter && wroteAfter.parentNode) wroteAfter.after(made);
+else document.body.appendChild(made);
+wroteAfter = end || wroteAfter;
+};
+window.__packedStep = function (step, last) {
+if (step === 'parsed') { delete document.write; delete document.writeln; return become('interactive'); }
+if (step === 'deferred') readyBabel();
+if (!last) return;
+delete window.__packedStep;
+Promise.resolve().then(function () {
+document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));
+parsed = true;
+delete window.addEventListener;
+delete window.removeEventListener;
+waiting.forEach(function (a) { window.addEventListener.apply(window, a); });
+if (loaded) setTimeout(finish, 0);
+});
+};
+})();</script>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Crystal Forge</title>
@@ -3392,7 +3648,7 @@ html[data-theme="light"] .sd-nix {
 .coach-inline-link:hover{color:var(--cf-text-primary)}
 .coach-guide-btn{position:relative;gap:6px;padding:6px 10px}
 .coach-guide-dot{position:absolute;top:4px;right:4px;width:7px;height:7px;border-radius:50%;background:var(--cf-brand-purple);box-shadow:0 0 0 2px var(--cf-page-bg)}
-@media (max-width:900px){.coach-guide-label{display:none}}
+@media (max-width:900px){.coach-guide-label{display:none} }
 
 .coach.coach-tour,.coach-pill.docked,.coach.coach-dock,.coach.coach-sheet{z-index:240}
 .coach-tour{width:360px;display:flex;flex-direction:column;max-height:calc(100vh - 92px)}
@@ -3452,7 +3708,7 @@ html[data-theme="light"] .sd-nix {
 
 /* Spotlight on the walkthrough target */
 .coach-spot{position:fixed;z-index:225;pointer-events:none;border-radius:10px;border:2px solid var(--cf-brand-purple);box-shadow:0 0 0 4px color-mix(in oklab,var(--cf-brand-purple) 22%,transparent),0 0 24px color-mix(in oklab,var(--cf-brand-purple) 40%,transparent);transition:top 180ms,left 180ms,width 180ms,height 180ms;animation:coachSpot 1.8s ease-in-out infinite}
-@keyframes coachSpot{0%,100%{box-shadow:0 0 0 4px color-mix(in oklab,var(--cf-brand-purple) 22%,transparent)}50%{box-shadow:0 0 0 8px color-mix(in oklab,var(--cf-brand-purple) 10%,transparent)}}
+@keyframes coachSpot{0%,100%{box-shadow:0 0 0 4px color-mix(in oklab,var(--cf-brand-purple) 22%,transparent)}50%{box-shadow:0 0 0 8px color-mix(in oklab,var(--cf-brand-purple) 10%,transparent)} }
 
 /* Compact dock while a drawer/modal is open: bottom-left, above overlays */
 .coach.coach-dock{top:auto;right:auto;bottom:16px;left:calc(var(--sidebar-w,240px) + 16px);width:340px;z-index:230;max-height:min(58vh,520px)}
@@ -3464,15 +3720,15 @@ html[data-theme="light"] .sd-nix {
 .coach.coach-dock.dock-tr{left:auto;right:16px;bottom:auto;top:72px}
 .coach-callout{flex-wrap:wrap}
 .coach-callout-body{min-width:220px}
-@media (max-width:1100px){.coach-callout-actions{flex-direction:row;align-items:center;width:100%;justify-content:flex-start;padding-left:54px}}
+@media (max-width:1100px){.coach-callout-actions{flex-direction:row;align-items:center;width:100%;justify-content:flex-start;padding-left:54px} }
 .coach-pill.docked{top:auto;right:auto;bottom:16px;left:calc(var(--sidebar-w,240px) + 16px);z-index:230}
 
 /* Mobile / forced sheet: bounded bottom sheet */
 .coach.coach-sheet{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-width:none;max-height:62vh;border-radius:16px 16px 12px 12px;z-index:230;display:flex;flex-direction:column}
 .coach.coach-sheet .coach-steps,.coach.coach-sheet .coach-mods{max-height:none;flex:1;min-height:0}
 .coach.coach-sheet .coach-tour-body > p.clamp{-webkit-line-clamp:3}
-@media (max-width:720px){.coach-pill{top:auto;bottom:12px;right:12px}.coach-pill.docked{left:12px}}
-@media (prefers-reduced-motion: reduce){.coach-spot{animation:none;transition:none}}
+@media (max-width:720px){.coach-pill{top:auto;bottom:12px;right:12px}.coach-pill.docked{left:12px} }
+@media (prefers-reduced-motion: reduce){.coach-spot{animation:none;transition:none} }
 .cve-rel{display:flex;flex-direction:column;gap:1px;border:1px solid var(--cf-divider);border-radius:9px;overflow:hidden;background:var(--cf-divider)}
 .cve-rel-row{display:flex;gap:10px;padding:9px 12px;background:var(--cf-card-bg)}
 .cve-rel-dot{width:8px;height:8px;border-radius:50%;flex-shrink:0;margin-top:5px}
@@ -4258,7 +4514,7 @@ tr.cve-row-new { background-color: color-mix(in oklab, var(--cf-red) 9%, transpa
 .cfgx-meta-i>b.ok{color:#34d399}.cfgx-meta-i>b.warn{color:#fbbf24}.cfgx-meta-i>b.run{color:var(--cf-text-primary)}
 .cfgx-hb{width:6px;height:6px;border-radius:50%;background:var(--cf-text-muted);animation:cfgxPulse 1.1s ease-in-out infinite}
 .cfgx-hb.live{background:#34d399}
-@keyframes cfgxPulse{0%,100%{opacity:.25}50%{opacity:1}}
+@keyframes cfgxPulse{0%,100%{opacity:.25}50%{opacity:1} }
 .cfgx-tools{display:flex;align-items:center;gap:14px;padding:9px 16px;border-bottom:1px solid var(--cf-divider)}
 .cfgx-search{flex:1 1 auto;display:flex;align-items:center;gap:7px;min-width:0;color:var(--cf-text-muted);background:var(--cf-subtle-bg);border:1px solid var(--cf-card-border);border-radius:6px;padding:4px 9px}
 .cfgx-search input{flex:1 1 auto;min-width:0;background:none;border:0;outline:none;color:var(--cf-text-primary);font-size:12px}
@@ -4368,7 +4624,7 @@ tr.cve-row-new { background-color: color-mix(in oklab, var(--cf-red) 9%, transpa
 .cfgx-def-f{font-size:10.5px;color:var(--cf-text-primary);word-break:break-all}
 .cfgx-def-m{display:flex;align-items:center;gap:6px;margin-top:3px;font-size:10px;color:var(--cf-text-muted)}
 .cfgx-insp-foot{font-size:9.5px;color:var(--cf-text-muted);opacity:.75;border-top:1px solid var(--cf-divider);padding-top:9px}
-@media (max-width:1000px){.cfgx-body{grid-template-columns:1fr}.cfgx-tree-col{border-right:0;border-bottom:1px solid var(--cf-divider)}.cfgx-side{max-height:none}}
+@media (max-width:1000px){.cfgx-body{grid-template-columns:1fr}.cfgx-tree-col{border-right:0;border-bottom:1px solid var(--cf-divider)}.cfgx-side{max-height:none} }
 
 /* ─── Retention & archiving ───────────────────────────── */
 .arc-controls{display:flex;align-items:center;gap:2px}
@@ -4419,7 +4675,7 @@ tr.cve-row-new { background-color: color-mix(in oklab, var(--cf-red) 9%, transpa
 .arc-manual{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--cf-divider);font-size:11px;color:var(--cf-text-muted)}
 .arc-card-foot{display:flex;align-items:center;gap:10px;padding:11px 16px;border-top:1px solid var(--cf-divider);background:color-mix(in oklab,var(--cf-page-bg) 40%,var(--cf-card-bg))}
 .arc-card-foot > span{flex:1;font-size:11px;color:var(--cf-text-muted)}
-@media (max-width:1100px){.arc-card-body{grid-template-columns:1fr}.arc-side{border-left:0;border-top:1px solid var(--cf-divider);padding-left:0;padding-top:12px}}
+@media (max-width:1100px){.arc-card-body{grid-template-columns:1fr}.arc-side{border-left:0;border-top:1px solid var(--cf-divider);padding-left:0;padding-top:12px} }
 .scan-arc-link{background:none;border:0;padding:0;font:inherit;color:var(--cf-brand-purple);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
 .scan-arc-link:hover{color:var(--cf-text-primary)}
 .arc-filterbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--cf-divider)}
@@ -4522,8 +4778,8 @@ tr.cve-row-new { background-color: color-mix(in oklab, var(--cf-red) 9%, transpa
 .rr-export-item:hover{background:var(--cf-hover-bg)}
 .rr-export-item-l{font-size:12.5px;font-weight:600;color:var(--cf-text-primary)}
 .rr-export-item-sub{font-size:11px;color:var(--cf-text-muted)}
-@container pvmain (max-width:720px){.pv-c-ms{display:none}col.pv-c-ms{width:0!important}}
-@container pvmain (max-width:580px){.pv-c-owner{display:none}col.pv-c-owner{width:0!important}.pv-sub-owner{display:inline}}
+@container pvmain (max-width:720px){.pv-c-ms{display:none}col.pv-c-ms{width:0!important} }
+@container pvmain (max-width:580px){.pv-c-owner{display:none}col.pv-c-owner{width:0!important}.pv-sub-owner{display:inline} }
 .pv-main.hide-ms .pv-c-ms{display:none}.pv-main.hide-ms col.pv-c-ms{width:0!important}
 .pv-main.hide-owner .pv-c-owner{display:none}.pv-main.hide-owner col.pv-c-owner{width:0!important}
 .pv-main.hide-owner .pv-sub-owner{display:inline}
@@ -4708,8 +4964,8 @@ tr.cve-row-new { background-color: color-mix(in oklab, var(--cf-red) 9%, transpa
 .fp-target .fp-dot{width:16px;height:16px;margin:0 -2px;border:3px dashed var(--cf-brand-purple);background:var(--cf-card-bg);animation:fp-pulse 1.4s ease-in-out infinite}
 .fp-from .fp-dot{border-style:dashed;opacity:.7}
 .fp-from .fp-top,.fp-from .fp-bot{opacity:.85}
-@keyframes fp-pulse{50%{box-shadow:0 0 0 6px var(--cf-focus-ring)}}
-@keyframes fp-travel{to{background-position:20px 0}}
+@keyframes fp-pulse{50%{box-shadow:0 0 0 6px var(--cf-focus-ring)} }
+@keyframes fp-travel{to{background-position:20px 0} }
 .fp-bot{text-align:center;font-size:11px;line-height:1.3;color:var(--cf-text-muted);padding-top:3px;white-space:nowrap}
 .fp-sel .fp-bot,.fp-sys .fp-bot,.fp-head .fp-bot{color:var(--cf-text-primary)}
 .fp-deploying .fp-node > .fp-bot,.fp-deploying .fp-peers{position:relative;z-index:2;align-self:center;padding:0 4px;background:var(--cf-card-bg)}
@@ -58192,10 +58448,15 @@ function _scanSeed(i) { let s = i*7919+13; return () => { s=(s*9301+49297)%23328
 const SCAN_STATUS_META = {
   scanning:  { label:"Scanning",  color:"#60a5fa", cls:"chip-info" },
   queued:    { label:"Queued",    color:"#a78bfa", cls:"chip-info" },
-  // Scanning runs async from building. A config can be known and wanted but have no
-  // realised closure yet (build still running, or built on a remote builder and not
-  // pushed to a cache we can substitute from). That is a waiting state, not a failure.
-  awaiting:  { label:"Awaiting closure", color:"#94a3b8", cls:"chip-unknown" },
+  // Scanning runs async from building. A request can be known and wanted but have no
+  // confirmed output yet (build still running, or built and uploaded but the configured
+  // cache hasn't been verified as able to serve it). That is a waiting state, not a failure.
+  // The key stays "awaiting"; the label is what users see.
+  awaiting:  { label:"Waiting for cache", color:"#94a3b8", cls:"chip-unknown" },
+  // Automatic prerequisite recovery stopped. Terminal until an operator retries it.
+  blocked:   { label:"Blocked", color:"#fb923c", cls:"chip-warning" },
+  // Historical request no longer pursued automatically (superseded or dismissed). Never counts as a scan result.
+  retired:   { label:"Retired", color:"#9ca3af", cls:"chip-unknown" },
   complete:  { label:"Complete",  color:"#34d399", cls:"chip-healthy" },
   failed:    { label:"Failed",    color:"#f87171", cls:"chip-critical" },
   stale:     { label:"Stale",     color:"#fbbf24", cls:"chip-warning" },
@@ -58210,8 +58471,14 @@ const SCAN_CONFIGS = (typeof __fx === "function" && __fx("scanning.configs")) ||
   { id:"sc-3",  name:"orion-db-01",  flake:"infrastructure", commit:"a3f8c12", freshness:"deployed", status:"complete", found:{crit:0,high:1,med:4}, lastScan:"12m ago", trigger:"scheduled" },
   { id:"sc-4",  name:"edge-pdx-01",  flake:"edge-gateway",   commit:"4d2a801", freshness:"deployed", status:"stale",    found:{crit:2,high:4,med:9}, lastScan:"9h ago", trigger:"scheduled" },
   { id:"sc-5",  name:"hydra-03",     flake:"build-farm",     commit:"9f0c344", freshness:"recent",   status:"queued",   found:null, lastScan:"pending", trigger:"post-build" },
-  { id:"sc-11", name:"gaia-web-02",  flake:"web-services",   commit:"c7e1902", freshness:"deployed", status:"awaiting", found:null, lastScan:"waiting 6m", trigger:"post-build", awaiting:"building", awaitingDetail:"build in progress on hydra-03" },
-  { id:"sc-12", name:"edge-sfo-01",  flake:"edge-gateway",   commit:"4d2a801", freshness:"recent",   status:"awaiting", found:null, lastScan:"waiting 41m", trigger:"post-build", awaiting:"not-cached", awaitingDetail:"built on remote builder · not yet pushed to a reachable cache" },
+  { id:"sc-11", name:"gaia-web-02",  flake:"web-services",   commit:"c7e1902", freshness:"deployed", status:"awaiting", found:null, lastScan:"waiting 6m", trigger:"post-build",
+    prereq:{ cache:"niks3", build:"b-9a41", state:"verifying", lastChecked:"just now", lastResult:"Verification running", attempts:1, retryMin:null,
+      recoveryEnds:"Nov 17, 05:26 UTC", recoveryRel:"in 28m",
+      events:_scTimeline(4,56,[[10,"info","Build succeeded"],[26,"info","Builder reported upload complete"],[27,"info","Cache verification started (niks3)"]]) } },
+  { id:"sc-12", name:"edge-sfo-01",  flake:"edge-gateway",   commit:"4d2a801", freshness:"recent",   status:"awaiting", found:null, lastScan:"waiting 41m", trigger:"post-build",
+    prereq:{ cache:"niks3", build:"b-9b17", state:"retry", lastChecked:"2 minutes ago", lastResult:"Verification timed out", attempts:3, retryMin:2,
+      recoveryEnds:"Nov 17, 05:23 UTC", recoveryRel:"in 25m",
+      events:_scTimeline(4,53,[[12,"info","Build succeeded"],[28,"info","Builder reported upload complete"],[29,"warn","Cache verification failed: request timed out"],[150,"warn","Cache verification failed: output not yet available"],[150,"info","Next verification scheduled for 04:59:30"]]) } },
   { id:"sc-6",  name:"stg-web-02",   flake:"web-services",   commit:"2fa8031", freshness:"recent",   status:"complete", found:{crit:0,high:0,med:2}, lastScan:"2h ago", trigger:"scheduled" },
   { id:"sc-7",  name:"gaia-web-03",  flake:"web-services",   commit:"d90c411", freshness:"deployed", status:"failed",   found:null, lastScan:"failed 18m ago", trigger:"scheduled", error:"vulnix: derivation not in store" },
   { id:"sc-8",  name:"lab-vm-01",    flake:"lab-nodes",      commit:"1b7e5f0", freshness:"archived", status:"unscanned",found:null, lastScan:"never", trigger:null },
@@ -58246,6 +58513,101 @@ function mkScanHist(i) {
 }
 const SCAN_COMPLETED_HISTORY = Array.from({length:160},(_,i)=>mkScanHist(i));
 
+/* ── Prerequisite recovery ───────────────────────────────────────────────
+   A scan can't start until its build output is confirmed available in the
+   configured cache. These rows are mock stand-ins for what the server records.
+   `prereq.events` are persisted prerequisite events (recorded, never rebuilt
+   after the fact); it is null for older requests made before events were kept.
+   The page's clock is about 04:57:30 UTC on Nov 17. */
+function _scTimeline(h, m, steps) {
+  const p = n => String(n).padStart(2, "0");
+  return steps.map(([o, lvl, msg]) => { const t = h*3600 + m*60 + o; return { t:`${p(Math.floor(t/3600)%24)}:${p(Math.floor(t/60)%60)}:${p(t%60)}`, lvl, m:msg }; });
+}
+function _scRand(i) { let s = i*6271+101; return () => { s = (s*9301+49297)%233280; return s/233280; }; }
+function _scHex(r, n = 7) { return Array.from({length:n}, () => "0123456789abcdef"[Math.floor(r()*16)]).join(""); }
+const _SC_HOSTS = ["gaia-web-02","edge-pdx-01","orion-db-01","atlas-02","stg-web-01","hydra-03","dev-node-02","kepler-api","lab-vm-01","edge-nyc-01","edge-sgp-01","atlas-01"];
+const _SC_FLAKES = ["web-services","infrastructure","edge-gateway","build-farm","lab-nodes"];
+
+// Requests beyond the base configs: operator-action waits, an operator recovery, superseded
+// waits that pile up for the bulk cleanup, and blocked requests whose recovery window ended.
+const SCAN_REQUESTS_EXTRA = (() => {
+  const rows = [];
+  const mk = (o) => rows.push({ found:null, trigger:"post-build", freshness:"recent", ...o });
+
+  // Operator action required: authentication failure, and a cache that is gone.
+  mk({ id:"sc-w1", name:"edge-ams-01", flake:"edge-gateway", commit:"7be31d4", status:"awaiting", lastScan:"waiting 14m", waitDays:0.01,
+    prereq:{ cache:"niks3", build:"b-9c02", state:"auth", lastChecked:"3 minutes ago", lastResult:"Authentication failed", attempts:3, retryMin:7,
+      recoveryEnds:"Nov 17, 05:44 UTC", recoveryRel:"in 46m",
+      events:_scTimeline(4,44,[[0,"info","Build succeeded"],[16,"info","Builder reported upload complete"],[17,"warn","Cache verification failed: authentication rejected"],[330,"warn","Cache verification failed: authentication rejected"],[630,"warn","Cache verification failed: authentication rejected"],[630,"info","Next verification scheduled for 05:04:30"]]) } });
+  mk({ id:"sc-w2", name:"hydra-05", flake:"build-farm", commit:"33c8a07", status:"awaiting", lastScan:"waiting 17m", waitDays:0.012,
+    prereq:{ cache:"niks3", build:"b-9bf4", state:"cache-removed", lastChecked:"7 minutes ago", lastResult:"Configured cache is unavailable", attempts:3, retryMin:3,
+      recoveryEnds:"Nov 17, 05:40 UTC", recoveryRel:"in 42m",
+      events:_scTimeline(4,40,[[5,"info","Build succeeded"],[20,"info","Builder reported upload complete"],[21,"warn","Cache verification failed: configured cache is unavailable"],[321,"warn","Cache verification failed: configured cache is unavailable"],[621,"warn","Cache verification failed: configured cache is unavailable"],[621,"info","Next verification scheduled for 05:00:21"]]) } });
+
+  // Historical recovery an operator started on a superseded revision.
+  mk({ id:"sc-w3", name:"stg-web-01", flake:"web-services", commit:"91ad3f2", freshness:"archived", superseded:true, replacement:"e4c01b9", status:"awaiting", lastScan:"waiting 2m", waitDays:0.002,
+    recovery:"operator", recoveredBy:"jpark",
+    retired:{ at:"Nov 15, 18:20 UTC", reason:"superseded", by:null, replacement:"e4c01b9", prevResult:"Output not yet available", build:"b-8d12", cache:"niks3" },
+    prereq:{ cache:"niks3", build:"b-8d12", state:"retry", lastChecked:"2 minutes ago", lastResult:"Output not yet available", attempts:2, retryMin:3,
+      recoveryEnds:"Nov 17, 05:55 UTC", recoveryRel:"in 57m",
+      events:_scTimeline(4,55,[[2,"info","Operator recovery requested by jpark"],[2,"info","Automatic supersession suppressed for this recovery attempt"],[3,"info","Cache verification started (niks3)"],[5,"warn","Cache verification failed: output not yet available"],[5,"info","Next verification scheduled for 05:00:05"]]) } });
+
+  // A request that will have moved on by the time an operator acts on it.
+  mk({ id:"sc-w4", name:"lab-vm-02", flake:"lab-nodes", commit:"e04b6c5", freshness:"archived", superseded:true, replacement:"7710ac3", status:"awaiting", lastScan:"waiting 4d", waitDays:4.2, race:true,
+    prereq:{ cache:"niks3", build:"b-7e55", state:"retry", lastChecked:"4 minutes ago", lastResult:"Output not yet available", attempts:61, retryMin:1,
+      recoveryEnds:"Nov 21, 04:12 UTC", recoveryRel:"in 3d",
+      events:null } });
+
+  // Superseded waits that accumulate. One is a deployed revision, one an active operator recovery.
+  [0.4,0.9,1.5,2.2,3.1,3.8,4.6,5.5,6.7,8.2,9.9,11.4].forEach((d, i) => {
+    const r = _scRand(i + 40);
+    const deployed = i === 8, recovery = i === 7;
+    const verifying = i % 3 === 0;
+    mk({ id:`sc-w${10 + i}`, name:_SC_HOSTS[(i*5 + 2) % _SC_HOSTS.length], flake:_SC_FLAKES[i % _SC_FLAKES.length], commit:_scHex(r),
+      freshness: deployed ? "deployed" : "archived", superseded:true, deployed, replacement:_scHex(r), status:"awaiting",
+      lastScan:`waiting ${d < 1 ? Math.round(d*24) + "h" : Math.round(d) + "d"}`, waitDays:d,
+      ...(recovery ? { recovery:"operator", recoveredBy:"dchen" } : {}),
+      prereq:{ cache:"niks3", build:`b-${_scHex(r, 4)}`, state: verifying ? "verifying" : "retry", lastChecked:`${1 + i % 5} minutes ago`,
+        lastResult: verifying ? "Verification running" : "Output not yet available", attempts:3 + i*4, retryMin: verifying ? null : 1 + i % 4,
+        recoveryEnds:"Nov 28, 09:00 UTC", recoveryRel:"in 11d",
+        events: d > 6 ? null : _scTimeline(4, 50 - Math.min(40, Math.round(d*8)), [[0,"info","Build succeeded"],[16,"info","Builder reported upload complete"],[17,"warn","Cache verification failed: output not yet available"]]) } });
+  });
+
+  // Blocked: the automatic recovery window ended before the cache confirmed the output.
+  mk({ id:"sc-b1", name:"atlas-02", flake:"infrastructure", commit:"b1d90e2", status:"blocked", lastScan:"1h ago",
+    prereq:{ cache:"niks3", build:"b-8f30", state:"expired", lastChecked:"1 hour ago", lastResult:"Output not yet available", attempts:12, retryMin:null,
+      recoveryEnds:"Nov 17, 03:12 UTC", recoveryRel:"1h 45m ago", blockedReason:"Cache availability could not be confirmed before the recovery window expired.",
+      events:_scTimeline(2,12,[[0,"info","Build succeeded"],[18,"info","Builder reported upload complete"],[19,"warn","Cache verification failed: request timed out"],[1819,"warn","Cache verification failed: output not yet available"],[3599,"warn","Cache verification failed: output not yet available"],[3600,"error","Automatic recovery window expired: request blocked"]]) } });
+  mk({ id:"sc-b2", name:"kepler-api", flake:"web-services", commit:"5c7a018", freshness:"archived", superseded:true, replacement:"d12f8aa", status:"blocked", lastScan:"3d ago",
+    prereq:{ cache:"niks3", build:"b-71aa", state:"expired", lastChecked:"3 days ago", lastResult:"Verification timed out", attempts:40, retryMin:null,
+      recoveryEnds:"Nov 14, 11:30 UTC", recoveryRel:"2d 17h ago", blockedReason:"Cache availability could not be confirmed before the recovery window expired.", events:null } });
+  mk({ id:"sc-b3", name:"dev-node-02", flake:"infrastructure", commit:"20e8d5b", status:"blocked", lastScan:"5h ago",
+    prereq:{ cache:"niks3", build:"b-8a09", state:"output-missing", lastChecked:"5 hours ago", lastResult:"Output is no longer present in the cache", attempts:9, retryMin:null,
+      recoveryEnds:"Nov 17, 00:20 UTC", recoveryRel:"4h 37m ago", blockedReason:"The cache is reachable but no longer has this build output.",
+      events:_scTimeline(23,20,[[0,"info","Build succeeded"],[14,"info","Builder reported upload complete"],[15,"warn","Cache verification failed: output not present"],[3600,"warn","Cache verification failed: output not present"],[3600,"error","Automatic recovery window expired: request blocked"]]) } });
+  return rows;
+})();
+
+// Retired: requests intentionally removed from automatic pursuit. They keep their history and
+// can be recovered, but never count as scan results or coverage.
+const SCAN_RETIRED = Array.from({length:48}, (_, i) => {
+  const r = _scRand(i + 200);
+  const manual = i % 4 === 1;
+  const h = 3 + i*i*0.42;
+  const ago = h < 24 ? `${Math.round(h)}h ago` : `${Math.round(h/24)}d ago`;
+  const by = manual ? ["jpark","dchen","mreyes"][i % 3] : null;
+  const replacement = !manual || i % 8 === 1 ? _scHex(r) : null;
+  const build = `b-${_scHex(r, 4)}`;
+  const prevResult = [ "Verification timed out", "Output not yet available", "Authentication failed", null ][i % 4];
+  return {
+    id:`sc-r${i}`, name:_SC_HOSTS[(i*7 + 1) % _SC_HOSTS.length], flake:_SC_FLAKES[(i*3) % _SC_FLAKES.length], commit:_scHex(r),
+    freshness:"archived", superseded:true, status:"retired", found:null, lastScan:ago, trigger: i % 3 ? "post-build" : "scheduled", replacement,
+    retired:{ at:ago, reason: manual ? "operator" : "superseded", by, replacement, prevResult, build, cache:"niks3", outputGone:i % 17 === 3, cacheRemoved:i % 23 === 5 },
+    prereq:{ cache:"niks3", build, attempts:2 + i % 6, lastResult:prevResult,
+      events: i < 5 ? _scTimeline(18, 10 + i, [[0,"info","Build succeeded"],[16,"info","Builder reported upload complete"],[17,"warn", `Cache verification failed: ${prevResult ? prevResult.toLowerCase() : "output not yet available"}`],[120, "info", manual ? `Request retired by ${by}: dismissed` : "Request retired: superseded by a newer revision"]]) : null },
+  };
+});
+
 const SCAN_STATS = {
   scanning: SCAN_CONFIGS.filter(s=>s.status==="scanning").length,
   queued:   SCAN_CONFIGS.filter(s=>s.status==="queued").length,
@@ -58266,12 +58628,17 @@ const SCAN_ACTIVITY = (typeof __fx === "function" && __fx("scanning.activity")) 
   { at:"2h ago",   name:"stg-web-02", event:"Scan complete", detail:"2 medium found", color:"#34d399", icon:"check" },
 ];
 
-Object.assign(window, { SCAN_POLICY, SCAN_INTERVALS, SCAN_CONFIGS, SCAN_STATS, SCAN_STATUS_META, SCAN_ACTIVITY, scanLogLines });
+Object.assign(window, { SCAN_POLICY, SCAN_INTERVALS, SCAN_CONFIGS, SCAN_STATS, SCAN_STATUS_META, SCAN_ACTIVITY, scanLogLines, SCAN_REQUESTS_EXTRA, SCAN_RETIRED });
 
 // Scan log lines (mock) — vulnix output for a config. Failed scans get the real reason
 // plus a stack-ish tail, since "why did this fail" is the whole point of opening the log.
 function scanLogLines(cfg) {
-  const pkgs = ["glibc-2.40","openssl-3.3.2","zlib-1.3.1","systemd-256.7","linux-6.12.4",
+  // Waiting, blocked and retired requests never ran the scanner. Show only the prerequisite
+  // events the server recorded for them (none for older requests), not invented scanner output.
+  if (cfg.status === "awaiting" || cfg.status === "blocked" || cfg.status === "retired" || (cfg.prereq && cfg.status === "queued")) {
+    return (cfg.prereq && cfg.prereq.events || []).map(e => ({ ...e }));
+  }
+  const pkgs =["glibc-2.40","openssl-3.3.2","zlib-1.3.1","systemd-256.7","linux-6.12.4",
     "python3-3.12.7","curl-8.11.0","nginx-1.27.4","openssh-9.9p1","sqlite-3.47.0",
     "libxml2-2.13.4","pcre2-10.44","gnutls-3.8.8","expat-2.6.4"];
   const t0 = 0;
@@ -75867,14 +76234,742 @@ Object.assign(window, { AdminView });
 </script>
   <!-- resource-049 -->
 <script type="text/babel">
-// Scanning view — CVE scan pipeline status + schedule config
+// Scanning — prerequisite recovery UI: waiting-for-cache, blocked and retired requests, the
+// drawer that explains them, recover / retire dialogs, and bulk retire.
+// The "server" behaviour here (retire preview, recheck outcomes, rejections) is mocked. The
+// real UI must render what the server returns, never compute eligibility itself.
 
-function ScanningView({ onNavigate }) {
+const SCAN_ME = "mreyes";
+
+function scanSuperseded(r) { return r.freshness === "archived" || !!r.superseded; }
+function scanDeployed(r) { return r.freshness === "deployed" || !!r.deployed; }
+// Unstarted and not under an operator recovery: the only requests that can be retired.
+function scanRetirable(r) { return r.status === "awaiting" && r.recovery !== "operator"; }
+function scanWaitDays(r) {
+  if (r.waitDays != null) return r.waitDays;
+  const m = /(\d+(?:\.\d+)?)\s*(m|h|d)/.exec(r.lastScan || "");
+  if (!m) return 0;
+  return m[2] === "d" ? +m[1] : m[2] === "h" ? +m[1] / 24 : +m[1] / 1440;
+}
+function scanPlural(n, word) { return `${n.toLocaleString()} ${word}${n === 1 ? "" : "s"}`; }
+function scanMinutes(n) { return scanPlural(n, "minute"); }
+
+// Mock clock for events recorded by actions taken in this session.
+let _scanClock = 4 * 3600 + 57 * 60 + 30;
+function scanAt(offsetSec = 0) {
+  const s = _scanClock + offsetSec, p = n => String(n).padStart(2, "0");
+  return `${p(Math.floor(s / 3600) % 24)}:${p(Math.floor(s / 60) % 60)}:${p(s % 60)}`;
+}
+function scanEv(lvl, m) { _scanClock += 11; return { t: scanAt(), lvl, m }; }
+
+/* ── Mock server decisions ─────────────────────────────────────────────── */
+
+const SCAN_CUTOFFS = [{ d: 1, l: "1 day" }, { d: 3, l: "3 days" }, { d: 7, l: "7 days" }, { d: 14, l: "14 days" }];
+const SCAN_ERR_CACHE = "The configured cache (niks3) is no longer available, so Crystal Forge can't verify this output. Restore the cache, then try again.";
+const SCAN_ERR_OUTPUT = "The build output is no longer present in the cache, so there is nothing to verify. The revision may need to be rebuilt or its output published again.";
+
+// Preview of a bulk retire. Counts come from the server in the real product.
+function scanRetirePreview(all, { mode, ids, q, cutoffDays }) {
+  const needle = (q || "").trim().toLowerCase();
+  const matches = r => !needle || r.name.toLowerCase().includes(needle) || r.flake.toLowerCase().includes(needle) || (r.commit || "").toLowerCase().includes(needle);
+  if (mode === "selection") {
+    const sel = ids.map(id => all.find(r => r.id === id)).filter(r => r && r.status === "awaiting");
+    return { eligible: sel.filter(r => r.recovery !== "operator"), deployed: [], recovery: sel.filter(r => r.recovery === "operator") };
+  }
+  const scope = all.filter(r => r.status === "awaiting" && scanSuperseded(r) && matches(r) && scanWaitDays(r) >= cutoffDays);
+  return {
+    eligible: scope.filter(r => !scanDeployed(r) && r.recovery !== "operator"),
+    deployed: scope.filter(scanDeployed),
+    recovery: scope.filter(r => !scanDeployed(r) && r.recovery === "operator"),
+  };
+}
+
+// Retire one request. Revalidated at apply time: a request that moved on is rejected, not retired.
+function scanTryRetire(c) {
+  if (c.race) {
+    return { ok: false, error: "This request changed state after it was loaded. It is now queued, so it can no longer be retired.",
+      patch: { status: "queued", race: false, lastScan: "pending",
+        prereq: { ...c.prereq, state: "ok", lastResult: "Output available in cache", events: [...(c.prereq.events || []), scanEv("info", "Cache availability confirmed (niks3)"), scanEv("info", "Scan queued")] } } };
+  }
+  if (!scanRetirable(c)) return { ok: false, error: "This request is no longer waiting for cache, or is under an operator recovery, so it can't be retired." };
+  return { ok: true, patch: {
+    status: "retired", lastScan: "just now", recovery: null,
+    retired: { at: "just now", reason: "operator", by: SCAN_ME, replacement: c.replacement || null, prevResult: c.prereq && c.prereq.lastResult || null, build: c.prereq && c.prereq.build || null, cache: c.prereq && c.prereq.cache || "niks3" },
+    prereq: { ...c.prereq, events: [...(c.prereq && c.prereq.events || []), scanEv("info", `Request retired by ${SCAN_ME}: dismissed`)] },
+  } };
+}
+
+// Recover a retired request, or retry a blocked one. Accepted is not the same as recovered:
+// when something stops it right away the real blocker is returned.
+function scanTryRecover(c, kind) {
+  const p = c.prereq || {}, rt = c.retired || {};
+  if (c.status === "retired" && rt.cacheRemoved) return { ok: false, error: SCAN_ERR_CACHE };
+  if ((c.status === "retired" && rt.outputGone) || (c.status === "blocked" && p.state === "output-missing")) return { ok: false, error: SCAN_ERR_OUTPUT };
+  const sup = scanSuperseded(c);
+  const events = [];
+  if (kind === "recover") events.push(scanEv("info", `Operator recovery requested by ${SCAN_ME}`));
+  else events.push(scanEv("info", `Recovery retried by ${SCAN_ME}`));
+  if (sup) events.push(scanEv("info", "Automatic supersession suppressed for this recovery attempt"));
+  events.push(scanEv("info", `Cache verification started (${p.cache || rt.cache || "niks3"})`));
+  return { ok: true, patch: {
+    status: "awaiting", lastScan: "waiting 0m", waitDays: 0, rechecks: 0,
+    ...(sup ? { recovery: "operator", recoveredBy: SCAN_ME } : {}),
+    prereq: { ...p, cache: p.cache || rt.cache || "niks3", build: p.build || rt.build, state: "verifying", lastChecked: "just now", lastResult: "Verification running",
+      attempts: (p.attempts || 0) + 1, retryMin: null, recoveryEnds: "Nov 17, 05:57 UTC", recoveryRel: "in 1h", blockedReason: undefined, events: [...(p.events || []), ...events] },
+  } };
+}
+
+/* ── Small parts ───────────────────────────────────────────────────────── */
+
+// Secondary line under the status chip in the scan table.
+function ScanRowNote({ s }) {
+  const p = s.prereq;
+  let text = null, warn = false;
+  if (s.status === "awaiting") {
+    if (!p) text = s.awaitingDetail || "Build in progress";
+    else if (p.state === "auth") { text = "Authentication failed · action required"; warn = true; }
+    else if (p.state === "cache-removed") { text = "Cache unavailable · action required"; warn = true; }
+    else if (p.state === "verifying") text = "Verification in progress";
+    else text = p.retryMin ? `Retry in ${p.retryMin}m` : "Verification pending";
+  } else if (s.status === "blocked") {
+    text = p && p.state === "output-missing" ? "Output no longer in cache" : "Recovery window expired";
+  } else if (s.status === "retired") {
+    text = s.retired && s.retired.reason === "operator" ? "Dismissed by an operator" : "Superseded by a newer revision";
+  }
+  if (!text) return null;
+  return (
+    <div style={{ fontSize: 10.5, marginTop: 3, maxWidth: 220, display: "flex", gap: 4, alignItems: "center", color: warn ? "#fbbf24" : "var(--cf-text-muted)" }}>
+      {warn && <Icon name="warn" size={10} aria-hidden="true" style={{ flexShrink: 0 }}/>}{text}
+    </div>
+  );
+}
+
+function ScanPanel({ tone = "neutral", icon, title, children }) {
+  const t = {
+    neutral: { b: "var(--cf-card-border)", bg: "var(--cf-subtle-bg)", c: "#94a3b8" },
+    warn:    { b: "rgba(251,191,36,0.35)", bg: "rgba(251,191,36,0.07)", c: "#fbbf24" },
+    block:   { b: "rgba(251,146,60,0.4)", bg: "rgba(251,146,60,0.08)", c: "#fb923c" },
+  }[tone];
+  return (
+    <div style={{ margin: "12px 16px 0", padding: "10px 12px", borderRadius: 8, border: `1px solid ${t.b}`, background: t.bg, display: "flex", gap: 9, alignItems: "flex-start" }}>
+      <Icon name={icon} size={14} aria-hidden="true" style={{ color: t.c, flexShrink: 0, marginTop: 1 }}/>
+      <div style={{ minWidth: 0, flex: 1 }}>
+        <div style={{ fontSize: 12.5, fontWeight: 600, color: "var(--cf-text-primary)" }}>{title}</div>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function ScanText({ children }) {
+  return <div style={{ fontSize: 11.5, color: "var(--cf-text-muted)", marginTop: 3, lineHeight: 1.5 }}>{children}</div>;
+}
+
+function ScanFields({ items }) {
+  return (
+    <dl style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(170px,1fr))", gap: "10px 18px", margin: "10px 0 0" }}>
+      {items.filter(Boolean).map(([k, v]) => (
+        <div key={k} style={{ minWidth: 0 }}>
+          <dt style={{ fontSize: 10, fontWeight: 650, textTransform: "uppercase", letterSpacing: "0.04em", color: "var(--cf-text-secondary)" }}>{k}</dt>
+          <dd style={{ margin: "2px 0 0", fontSize: 12.5, overflowWrap: "anywhere" }}>{v}</dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+// Menu for secondary or destructive-style actions.
+function ScanOverflow({ label = "More actions", children }) {
+  const [open, setOpen] = React.useState(false);
+  const ref = React.useRef(null);
+  React.useEffect(() => {
+    if (!open) return;
+    const down = (e) => { if (ref.current && !ref.current.contains(e.target)) setOpen(false); };
+    const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); setOpen(false); } };
+    document.addEventListener("mousedown", down);
+    document.addEventListener("keydown", key, true);
+    return () => { document.removeEventListener("mousedown", down); document.removeEventListener("keydown", key, true); };
+  }, [open]);
+  return (
+    <div ref={ref} style={{ position: "relative" }}>
+      <button className="btn btn-ghost focus-ring xs" aria-haspopup="menu" aria-expanded={open} aria-label={label} title={label} onClick={() => setOpen(o => !o)}><Icon name="more" size={13}/></button>
+      {open && (
+        <div role="menu" style={{ position: "absolute", left: 0, top: "calc(100% + 4px)", zIndex: 5, minWidth: 190, padding: 4, background: "var(--cf-card-bg)", border: "1px solid var(--cf-card-border)", borderRadius: 8, boxShadow: "var(--shadow-pop)" }}>
+          {children(() => setOpen(false))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function ScanMenuItem({ icon, danger, onClick, children }) {
+  return (
+    <button role="menuitem" className="btn btn-ghost focus-ring xs" onClick={onClick}
+      style={{ width: "100%", justifyContent: "flex-start", border: 0, color: danger ? "#f87171" : undefined }}>
+      <Icon name={icon} size={12} aria-hidden="true"/> {children}
+    </button>
+  );
+}
+
+/* ── Drawer panels ─────────────────────────────────────────────────────── */
+
+function ScanWaitPanel({ cfg, canAct, canCache, checking, onRecheck, onRetire, onNavigate }) {
+  const p = cfg.prereq;
+  const goBuild = () => onNavigate && onNavigate("builds", { sha: cfg.commit, flake: cfg.flake });
+  if (!p) {
+    return (
+      <ScanPanel icon="clock" title="Waiting for the build">
+        <ScanText>{cfg.awaitingDetail || "The build has not finished."} Crystal Forge verifies cache availability after the build reports its output, then queues the scan. No action is needed.</ScanText>
+        <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+          <button className="btn btn-ghost focus-ring xs" onClick={goBuild}><Icon name="build" size={11}/> View build</button>
+        </div>
+      </ScanPanel>
+    );
+  }
+  const attention = p.state === "auth" || p.state === "cache-removed";
+  const body = attention
+    ? (p.state === "auth"
+        ? "Crystal Forge could not authenticate to the configured cache. Review its configuration, then recheck availability."
+        : "The configured cache is no longer available to Crystal Forge. Restore or reconfigure it, then recheck availability.")
+    : "The build succeeded and reported uploading its output, but Crystal Forge has not yet confirmed that the configured cache can serve it. Scanning will start after verification succeeds.";
+  const retry = p.retryMin ? `In ${scanMinutes(p.retryMin)}` : p.state === "verifying" ? "After this check finishes" : "—";
+  return (
+    <ScanPanel tone={attention ? "warn" : "neutral"} icon={attention ? "warn" : "clock"} title={attention ? "Cache verification needs attention" : "Waiting for cache availability"}>
+      <ScanText>{body}</ScanText>
+      <ScanFields items={[
+        ["Cache", <span className="mono">{p.cache}</span>],
+        ["Last checked", p.lastChecked],
+        ["Last result", p.lastResult],
+        ["Verification attempts", p.attempts],
+        ["Next retry", retry],
+        ["Automatic recovery ends", `${p.recoveryEnds} · ${p.recoveryRel}`],
+        ["Build", <button className="btn btn-ghost xs focus-ring" onClick={goBuild}><Icon name="build" size={11} aria-hidden="true"/> {p.build}</button>],
+      ]}/>
+      <div style={{ display: "flex", gap: 6, marginTop: 12, alignItems: "center", flexWrap: "wrap" }}>
+        <button className="btn btn-primary focus-ring xs" disabled={!canAct || checking} onClick={onRecheck}
+          title={canAct ? "Verify that the cache can serve this output. Does not rebuild, re-upload or scan." : "Operators and admins can recheck the cache"}>
+          {checking ? <><Spinner size={11}/> Checking…</> : <><Icon name="sync" size={11} aria-hidden="true"/> Recheck cache</>}
+        </button>
+        {attention && canCache && <button className="btn btn-ghost focus-ring xs" onClick={() => onNavigate && onNavigate("caches")}><Icon name="cache" size={11} aria-hidden="true"/> View cache</button>}
+        <button className="btn btn-ghost focus-ring xs" onClick={goBuild}><Icon name="build" size={11} aria-hidden="true"/> View build</button>
+        {canAct && scanRetirable(cfg) && (
+          <ScanOverflow label="More actions for this request">
+            {(close) => <ScanMenuItem icon="archive" danger onClick={() => { close(); onRetire(); }}>Retire request…</ScanMenuItem>}
+          </ScanOverflow>
+        )}
+      </div>
+      {!canAct && <ScanText>Operators and admins can recheck, retire and recover requests. You can see the blocker here.</ScanText>}
+    </ScanPanel>
+  );
+}
+
+function ScanRecoveryNotice({ cfg }) {
+  return (
+    <ScanPanel icon="user" title="Operator recovery">
+      <ScanText>Resumed by {cfg.recoveredBy || SCAN_ME}{cfg.retired ? ` · originally retired ${cfg.retired.at}` : ""}. Automatic supersession is temporarily suppressed for this recovery attempt, so a newer revision will not retire it again.</ScanText>
+    </ScanPanel>
+  );
+}
+
+function ScanRetiredPanel({ cfg, canAct, onRecover, onNavigate }) {
+  const rt = cfg.retired || {};
+  const manual = rt.reason === "operator";
+  const reason = manual ? "Dismissed by an operator" : "Superseded by a newer revision";
+  const goBuild = () => onNavigate && onNavigate("builds", { sha: cfg.commit, flake: cfg.flake });
+  return (
+    <ScanPanel icon="archive" title={`Retired · ${reason}`}>
+      <ScanText>This request is no longer pursued automatically. Its history is kept in the Log tab, and it never counts as a scan result or toward coverage.</ScanText>
+      <ScanFields items={[
+        ["Original revision", <><span className="mono">{cfg.commit}</span> · {cfg.flake}</>],
+        rt.build && ["Original build", <button className="btn btn-ghost xs focus-ring" onClick={goBuild}><Icon name="build" size={11} aria-hidden="true"/> {rt.build}</button>],
+        ["Retired", rt.at],
+        ["Reason", reason],
+        manual && ["Retired by", rt.by],
+        rt.replacement && ["Replacement revision", <button className="btn btn-ghost xs focus-ring" onClick={() => onNavigate && onNavigate("builds", { sha: rt.replacement, flake: cfg.flake })}><Icon name="git" size={11} aria-hidden="true"/> <span className="mono">{rt.replacement}</span></button>],
+        ["Previous cache verification", rt.prevResult || "No result was recorded"],
+      ]}/>
+      <div style={{ display: "flex", gap: 6, marginTop: 12 }}>
+        <button className="btn btn-primary focus-ring xs" disabled={!canAct} onClick={onRecover}
+          title={canAct ? undefined : "Operators and admins can recover requests"}><Icon name="rollback" size={11} aria-hidden="true"/> Recover historical scan…</button>
+      </div>
+      {!canAct && <ScanText>Operators and admins can recover retired requests.</ScanText>}
+    </ScanPanel>
+  );
+}
+
+function ScanBlockedPanel({ cfg, canAct, canCache, onRetry, onNavigate }) {
+  const p = cfg.prereq || {};
+  const missing = p.state === "output-missing";
+  const goBuild = () => onNavigate && onNavigate("builds", { sha: cfg.commit, flake: cfg.flake });
+  return (
+    <ScanPanel tone="block" icon="warn" title={missing ? "Blocked · Output no longer in cache" : "Blocked · Recovery window expired"}>
+      <ScanText>{p.blockedReason || "Cache availability could not be confirmed before the recovery window expired."} Automatic recovery has stopped; the latest failure and every earlier attempt stay in the Log tab.</ScanText>
+      <ScanFields items={[
+        ["Cache", <span className="mono">{p.cache}</span>],
+        ["Last checked", p.lastChecked],
+        ["Latest failure", p.lastResult],
+        ["Verification attempts", p.attempts],
+        ["Recovery window ended", `${p.recoveryEnds} · ${p.recoveryRel}`],
+        p.build && ["Build", <button className="btn btn-ghost xs focus-ring" onClick={goBuild}><Icon name="build" size={11} aria-hidden="true"/> {p.build}</button>],
+      ]}/>
+      {scanSuperseded(cfg) && <ScanText>This revision is superseded{cfg.replacement ? <> by <span className="mono">{cfg.replacement}</span></> : ""}. Retrying resumes it even though a newer revision exists.</ScanText>}
+      {missing && <ScanText>A retry only verifies availability. Recovery may need the revision to be rebuilt or its output published again.</ScanText>}
+      <div style={{ display: "flex", gap: 6, marginTop: 12, flexWrap: "wrap" }}>
+        <button className="btn btn-primary focus-ring xs" disabled={!canAct} onClick={onRetry}
+          title={canAct ? "Start a new bounded recovery attempt" : "Operators and admins can retry recovery"}><Icon name="sync" size={11} aria-hidden="true"/> Retry recovery…</button>
+        <button className="btn btn-ghost focus-ring xs" onClick={goBuild}><Icon name="build" size={11} aria-hidden="true"/> View build</button>
+        {canCache && <button className="btn btn-ghost focus-ring xs" onClick={() => onNavigate && onNavigate("caches")}><Icon name="cache" size={11} aria-hidden="true"/> View cache</button>}
+      </div>
+      {!canAct && <ScanText>Operators and admins can retry recovery.</ScanText>}
+    </ScanPanel>
+  );
+}
+
+/* ── Dialogs ───────────────────────────────────────────────────────────── */
+
+function ScanDialog({ titleId, title, icon, width = 520, canClose = true, onClose, foot, children }) {
+  React.useEffect(() => {
+    const k = (e) => { if (e.key === "Escape" && canClose) onClose(); };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [onClose, canClose]);
+  return (
+    <div className="modal-backdrop" onClick={canClose ? onClose : undefined}>
+      <div className="modal" role="dialog" aria-modal="true" aria-labelledby={titleId} onClick={e => e.stopPropagation()} style={{ width: `min(${width}px,96vw)` }}>
+        <div className="modal-head"><h2 id={titleId}>{icon && <Icon name={icon} size={14} aria-hidden="true" style={{ marginRight: 6, verticalAlign: "text-bottom" }}/>}{title}</h2></div>
+        <div className="modal-body">{children}</div>
+        <div className="modal-foot">{foot}</div>
+      </div>
+    </div>
+  );
+}
+
+// Runs a confirm that may be rejected: shows the real reason in the dialog instead of closing.
+function useScanConfirm(onConfirm, onClose) {
+  const [pending, setPending] = React.useState(false);
+  const [error, setError] = React.useState(null);
+  const run = () => {
+    if (pending) return;
+    setPending(true); setError(null);
+    setTimeout(() => {
+      const r = onConfirm();
+      setPending(false);
+      if (r.ok) onClose(); else setError(r.error);
+    }, 700);
+  };
+  return { pending, error, run };
+}
+
+function ScanErrorCallout({ title, error }) {
+  if (!error) return null;
+  return <div className="sd-callout sd-callout-warn" role="alert"><Icon name="warn" size={13} aria-hidden="true"/><div><b>{title}</b> {error}</div></div>;
+}
+
+function ScanRecoverDialog({ cfg, kind, onClose, onConfirm }) {
+  const { pending, error, run } = useScanConfirm(onConfirm, onClose);
+  const historical = kind === "recover" || scanSuperseded(cfg);
+  const sha = <span className="mono">{cfg.commit}</span>;
+  return (
+    <ScanDialog titleId="scan-recover-title" title={kind === "recover" ? "Recover historical scan?" : "Retry recovery?"} icon="rollback" canClose={!pending} onClose={onClose}
+      foot={<>
+        <button className="btn btn-ghost focus-ring" onClick={onClose} disabled={pending}>Cancel</button>
+        <button className="btn btn-primary focus-ring" onClick={run} disabled={pending}>{pending ? <><Spinner size={12}/> Starting…</> : kind === "recover" ? "Recover scan" : "Retry recovery"}</button>
+      </>}>
+      {historical ? (
+        <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>Crystal Forge will resume this request for revision {sha}, even though a newer revision exists. It will first verify cache availability, then queue scanning when the prerequisites are satisfied.</p>
+      ) : (
+        <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>Crystal Forge will start a new bounded recovery attempt for revision {sha}. It will first verify cache availability, then queue scanning when the prerequisites are satisfied. Earlier attempts and failures stay in this request's history.</p>
+      )}
+      <div className="sd-callout sd-callout-info"><Icon name="info" size={13} aria-hidden="true"/><div>This does not rebuild the revision or upload its output again. If the output is no longer available, further recovery may be required.</div></div>
+      <ScanErrorCallout title="Recovery could not start." error={error}/>
+    </ScanDialog>
+  );
+}
+
+function ScanRetireDialog({ cfg, onClose, onConfirm }) {
+  const { pending, error, run } = useScanConfirm(onConfirm, onClose);
+  return (
+    <ScanDialog titleId="scan-retire-title" title="Retire this request?" icon="archive" width={480} canClose={!pending} onClose={onClose}
+      foot={<>
+        <button className="btn btn-ghost focus-ring" onClick={onClose} disabled={pending}>{error ? "Close" : "Cancel"}</button>
+        {!error && <button className="btn btn-danger focus-ring" onClick={run} disabled={pending}>{pending ? <><Spinner size={12}/> Retiring…</> : "Retire request"}</button>}
+      </>}>
+      <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>Crystal Forge will stop pursuing this request for <b>{cfg.name}</b> at revision <span className="mono">{cfg.commit}</span>. Its history is retained, and an operator can recover it later. No build outputs or scan results are deleted.</p>
+      <ScanErrorCallout title="Not retired." error={error}/>
+    </ScanDialog>
+  );
+}
+
+function ScanBulkRetireDialog({ mode, all, ids, filters, onApply, onClose }) {
+  const [cutoff, setCutoff] = React.useState(3);
+  const [stage, setStage] = React.useState("preview");
+  const [outcome, setOutcome] = React.useState(null);
+  const pv = React.useMemo(() => scanRetirePreview(all, { mode, ids, q: filters && filters.q, cutoffDays: cutoff }), [all, mode, ids, filters, cutoff]);
+  const n = pv.eligible.length;
+  const superseded = mode === "superseded";
+  const run = () => {
+    const targets = pv.eligible.map(r => r.id);
+    setStage("applying");
+    setTimeout(() => { setOutcome({ ...onApply(targets), requested: targets.length }); setStage("done"); }, 900);
+  };
+  const chip = (t, k) => <span key={k} className="chip chip-unknown" style={{ fontSize: 10 }}>{t}</span>;
+  return (
+    <ScanDialog titleId="scan-bulk-title" title={superseded ? "Retire superseded waiting scans" : "Retire waiting requests"} icon="archive" width={560} canClose={stage !== "applying"} onClose={onClose}
+      foot={stage === "done" ? (
+        <button className="btn btn-primary focus-ring" onClick={onClose}>Close</button>
+      ) : (<>
+        <button className="btn btn-ghost focus-ring" onClick={onClose} disabled={stage === "applying"}>Cancel</button>
+        <button className="btn btn-danger focus-ring" onClick={run} disabled={n === 0 || stage === "applying"}>
+          {stage === "applying" ? <><Spinner size={12}/> Retiring…</> : n === 0 ? "Retire requests" : `Retire ${scanPlural(n, "request")}`}
+        </button>
+      </>)}>
+      {stage === "done" ? (
+        <div aria-live="polite" style={{ display: "flex", flexDirection: "column", gap: 10 }}>
+          <div className="sd-callout sd-callout-ok"><Icon name="check" size={13} aria-hidden="true"/><div><b>Retired {scanPlural(outcome.requested - outcome.skipped, "request")}.</b> They left the active queue and are listed on the Retired tab.</div></div>
+          {outcome.skipped > 0 && (
+            <div className="sd-callout sd-callout-warn"><Icon name="warn" size={13} aria-hidden="true"/><div><b>{scanPlural(outcome.skipped, "request")} skipped.</b> {outcome.skipped === 1 ? "It" : "They"} changed state after the preview, so {outcome.skipped === 1 ? "it was" : "they were"} left as they are.</div></div>
+          )}
+          <div style={{ fontSize: 12, color: "var(--cf-text-muted)" }}>History is retained. No build outputs or scan results were deleted, and an operator can recover any retired request.</div>
+        </div>
+      ) : (<>
+        <p style={{ margin: 0, fontSize: 13, lineHeight: 1.55 }}>
+          {superseded
+            ? "Retire unstarted scan requests for superseded revisions older than the selected cutoff. Requests for known deployed revisions and explicit operator recovery requests are excluded."
+            : "Retire the selected unstarted requests that are waiting for cache. Requests under an active operator recovery are excluded."}
+        </p>
+        {superseded && (
+          <div className="field" style={{ marginTop: 0 }}>
+            <label htmlFor="scan-cutoff">Age cutoff</label>
+            <select id="scan-cutoff" className="input focus-ring" value={cutoff} onChange={e => setCutoff(+e.target.value)} style={{ width: "fit-content" }} disabled={stage === "applying"}>
+              {SCAN_CUTOFFS.map(c => <option key={c.d} value={c.d}>Older than {c.l}</option>)}
+            </select>
+          </div>
+        )}
+        <div className="field" style={{ marginTop: 0 }}>
+          <label>Scope</label>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+            {superseded ? [chip("Superseded revisions", "a"), chip("Unstarted · waiting for cache", "b"), filters && filters.q ? chip(`Search: “${filters.q}”`, "c") : chip("All flakes and systems", "c")] : [chip(`${scanPlural(ids.length, "request")} selected`, "a"), chip("Unstarted · waiting for cache", "b")]}
+          </div>
+        </div>
+        <div style={{ padding: "12px 14px", borderRadius: 8, border: "1px solid var(--cf-card-border)", background: "var(--cf-subtle-bg)" }} aria-live="polite">
+          <div style={{ fontSize: 20, fontWeight: 700 }}>{scanPlural(n, "request")} <span style={{ fontSize: 13, fontWeight: 500, color: "var(--cf-text-secondary)" }}>eligible</span></div>
+          {pv.deployed.length > 0 && <div style={{ fontSize: 12, color: "var(--cf-text-muted)", marginTop: 4 }}>{pv.deployed.length} excluded: revision currently deployed</div>}
+          {pv.recovery.length > 0 && <div style={{ fontSize: 12, color: "var(--cf-text-muted)", marginTop: 2 }}>{pv.recovery.length} excluded: operator recovery active</div>}
+        </div>
+        {n === 0 ? (
+          <div className="sd-callout sd-callout-info"><Icon name="info" size={13} aria-hidden="true"/><div><b>No eligible requests.</b> {superseded ? "No unstarted superseded requests are older than this cutoff. Try a shorter cutoff, or clear the search." : "None of the selected requests can be retired."}</div></div>
+        ) : (
+          <div style={{ fontSize: 12, color: "var(--cf-text-muted)", lineHeight: 1.5 }}>Retired requests leave the active queue. Their history is retained, and an operator can recover them later. No build outputs or scan results are deleted. Eligibility is checked again when you apply, and any request that changed in the meantime is skipped and reported.</div>
+        )}
+      </>)}
+    </ScanDialog>
+  );
+}
+
+/* ── Scan drawer ───────────────────────────────────────────────────────── */
+
+// Scan log drawer — vulnix output for a scan, or for requests that haven't run, the recorded
+// prerequisite events and what is blocking them. Same tray shell as the build/eval drawers.
+function ScanLogDrawer({ cfg, onClose, onNavigate, role = "admin", actions }) {
+  const canAct = role !== "viewer", canCache = role !== "viewer";
+  const [tab, setTab] = React.useState("log");
+  const [checking, setChecking] = React.useState(false);
+  const [result, setResult] = React.useState(null);
+  const lines = React.useMemo(() => scanLogLines(cfg), [cfg.id, cfg.status, cfg.prereq]);
+  const [query, setQuery] = React.useState("");
+  const [matchIdx, setMatchIdx] = React.useState(0);
+  const ref = React.useRef(null);
+  const searchRef = React.useRef(null);
+  const meta = SCAN_STATUS_META[cfg.status];
+  const live = cfg.status === "scanning";
+  const prereqMode = cfg.status === "awaiting" || cfg.status === "blocked" || cfg.status === "retired" || (cfg.prereq && cfg.status === "queued");
+
+  const q = query.trim().toLowerCase();
+  const matches = React.useMemo(() =>
+    q ? lines.map((l, i) => l.m.toLowerCase().includes(q) || l.t.includes(q) ? i : -1).filter(i => i >= 0) : [],
+    [q, lines]);
+
+  React.useEffect(() => {
+    const onKey = (e) => { if (e.key === "Escape" && !document.querySelector(".modal-backdrop")) onClose(); };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  React.useEffect(() => { setResult(null); setChecking(false); setTab("log"); setQuery(""); }, [cfg.id]);
+  React.useEffect(() => { if (ref.current && !q) ref.current.scrollTop = ref.current.scrollHeight; }, [tab, cfg.id, lines.length]);
+  React.useEffect(() => { setMatchIdx(0); }, [q]);
+
+  const renderMsg = (m) => {
+    if (!q) return m;
+    const lo = m.toLowerCase();
+    const out = []; let from = 0, idx;
+    while ((idx = lo.indexOf(q, from)) !== -1) {
+      if (idx > from) out.push(m.slice(from, idx));
+      out.push(<mark key={idx} className="log-hit">{m.slice(idx, idx + q.length)}</mark>);
+      from = idx + q.length;
+    }
+    out.push(m.slice(from));
+    return out;
+  };
+  const activeLine = matches.length ? matches[Math.min(matchIdx, matches.length - 1)] : -1;
+  const failed = cfg.status === "failed";
+
+  // Verifies cache availability only. It never rebuilds, re-uploads or runs the scan itself.
+  const recheck = () => {
+    if (checking || !cfg.prereq) return;
+    const p = cfg.prereq, n = cfg.rechecks || 0;
+    setChecking(true); setResult(null);
+    setTimeout(() => {
+      const stuck = p.state === "auth" || p.state === "cache-removed";
+      if (!stuck && !(p.state === "retry" && n === 0)) {
+        actions.patch(cfg.id, c => ({ status: "queued", lastScan: "pending", rechecks: n + 1,
+          prereq: { ...c.prereq, state: "ok", lastChecked: "just now", lastResult: "Output available in cache", attempts: c.prereq.attempts + 1, retryMin: null,
+            events: [...(c.prereq.events || []), scanEv("info", `Cache recheck requested by ${SCAN_ME}`), scanEv("info", `Cache availability confirmed (${c.prereq.cache})`), scanEv("info", "Scan queued")] } }));
+        setResult({ ok: true, msg: "Cache availability confirmed. Scan queued." });
+      } else {
+        const reason = p.state === "auth" ? "Authentication failed" : p.state === "cache-removed" ? "Configured cache is unavailable" : "Output not yet available";
+        const mins = p.state === "cache-removed" ? 3 : 5;
+        actions.patch(cfg.id, c => ({ rechecks: n + 1,
+          prereq: { ...c.prereq, lastChecked: "just now", lastResult: reason, attempts: c.prereq.attempts + 1, retryMin: mins,
+            events: [...(c.prereq.events || []), scanEv("info", `Cache recheck requested by ${SCAN_ME}`), scanEv("warn", `Cache verification failed: ${reason.toLowerCase()}`), scanEv("info", `Next verification scheduled for ${scanAt(mins * 60)}`)] } }));
+        setResult({ ok: false, msg: "Cache availability could not be confirmed.", detail: `${reason}. Next automatic retry in ${scanMinutes(mins)}.` });
+      }
+      setChecking(false);
+    }, 1100);
+  };
+
+  const p = cfg.prereq;
+  const revision = [scanDeployed(cfg) && "Deployed", scanSuperseded(cfg) && "Superseded"].filter(Boolean).join(" · ") || "Latest";
+
+  return (
+    <>
+      <div className="fl-tray-backdrop" onClick={onClose}/>
+      <aside className="fl-tray" style={{ width: "min(900px,100vw)", display: "flex", flexDirection: "column" }}>
+        <div className="panel-head">
+          <div className="panel-title">
+            <h2><Icon name="shield" size={14} style={{ opacity: 0.7 }}/> {cfg.name}</h2>
+            <span className="fqdn mono">{cfg.flake} · {cfg.commit}</span>
+          </div>
+          <button className="btn-icon focus-ring" onClick={onClose} aria-label="Close"><Icon name="x" size={16}/></button>
+        </div>
+
+        <div style={{ padding: "10px 16px", borderBottom: "1px solid var(--cf-divider)", display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap", flexShrink: 0 }}>
+          <span className={`chip ${meta.cls}`}><span className="chip-dot" style={{ background: meta.color }}/>{meta.label}</span>
+          {cfg.recovery === "operator" && <span className="chip chip-info" style={{ fontSize: 10 }}><Icon name="user" size={9}/> Operator recovery</span>}
+          {cfg.trigger && <span className="chip chip-unknown" style={{ fontSize: 10 }}>{cfg.trigger}</span>}
+          <span style={{ fontSize: 11.5, color: "var(--cf-text-muted)" }}>{cfg.status === "retired" ? `retired ${cfg.lastScan}` : cfg.lastScan}</span>
+          {cfg.found && (
+            <div style={{ display: "flex", gap: 4, marginLeft: "auto" }}>
+              {cfg.found.crit > 0 && <span className="chip chip-critical" style={{ fontSize: 10 }}>{cfg.found.crit}C</span>}
+              {cfg.found.high > 0 && <span className="chip chip-warning" style={{ fontSize: 10 }}>{cfg.found.high}H</span>}
+              {cfg.found.med > 0 && <span className="chip chip-info" style={{ fontSize: 10 }}>{cfg.found.med}M</span>}
+            </div>
+          )}
+        </div>
+
+        <div style={{ maxHeight: "50vh", overflowY: "auto", flexShrink: 0 }}>
+          <div aria-live="polite">
+            {result && (
+              <div className={`sd-callout ${result.ok ? "sd-callout-ok" : "sd-callout-warn"}`} style={{ margin: "12px 16px 0" }}>
+                <Icon name={result.ok ? "check" : "warn"} size={13} aria-hidden="true"/>
+                <div><b>{result.msg}</b>{result.detail && <> {result.detail}</>}</div>
+              </div>
+            )}
+          </div>
+          {cfg.recovery === "operator" && cfg.status === "awaiting" && <ScanRecoveryNotice cfg={cfg}/>}
+          {cfg.status === "awaiting" && <ScanWaitPanel cfg={cfg} canAct={canAct} canCache={canCache} checking={checking} onRecheck={recheck} onRetire={() => actions.dialog("retire", cfg.id)} onNavigate={onNavigate}/>}
+          {cfg.status === "blocked" && <ScanBlockedPanel cfg={cfg} canAct={canAct} canCache={canCache} onRetry={() => actions.dialog("retry", cfg.id)} onNavigate={onNavigate}/>}
+          {cfg.status === "retired" && <ScanRetiredPanel cfg={cfg} canAct={canAct} onRecover={() => actions.dialog("recover", cfg.id)} onNavigate={onNavigate}/>}
+          {failed && (
+            <div style={{ margin: "12px 16px 0", padding: "10px 12px", borderRadius: 8, border: "1px solid rgba(248,113,113,0.35)", background: "rgba(248,113,113,0.07)", display: "flex", gap: 9, alignItems: "flex-start" }}>
+              <Icon name="warn" size={14} style={{ color: "#f87171", flexShrink: 0, marginTop: 1 }}/>
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: "#fca5a5" }}>{cfg.error}</div>
+                <div style={{ fontSize: 11.5, color: "var(--cf-text-muted)", marginTop: 3 }}>
+                  vulnix needs the config's derivation closure in the store. Build this config (or fetch it from a cache) and rescan.
+                </div>
+                <div style={{ display: "flex", gap: 6, marginTop: 8 }}>
+                  <button className="btn btn-ghost focus-ring xs" onClick={() => onNavigate && onNavigate("builds", { sha: cfg.commit, flake: cfg.flake })}><Icon name="build" size={11}/> Go to build</button>
+                  <button className="btn btn-ghost focus-ring xs"><Icon name="sync" size={11}/> Retry scan</button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="sd-tabs" style={{ padding: "0 16px", borderBottom: "1px solid var(--cf-card-border)", flexShrink: 0, marginTop: 12 }}>
+          {[{ k: "log", l: "Log" }, { k: "details", l: "Details" }].map(t => (
+            <button key={t.k} className={`sd-tab focus-ring${tab === t.k ? " active" : ""}`} onClick={() => setTab(t.k)}>{t.l}</button>
+          ))}
+        </div>
+
+        {tab === "log" ? (
+          prereqMode && lines.length === 0 ? (
+            <div style={{ padding: "14px 16px", overflowY: "auto", flex: 1 }}>
+              {p && <ScanFields items={[["Cache", p.cache && <span className="mono">{p.cache}</span>], ["Build", p.build && <span className="mono">{p.build}</span>], ["Last result", p.lastResult], ["Verification attempts", p.attempts]].filter(x => x[1] != null && x[1] !== false)}/>}
+              <div className="q-empty" style={{ marginTop: 18 }}>
+                <Icon name="clock" size={20}/>
+                <div>No historical verification events were recorded for this request.</div>
+                <div style={{ fontSize: 11.5, color: "var(--cf-text-muted)" }}>The scanner has not run for it, so there is no scanner output either.</div>
+              </div>
+            </div>
+          ) : (
+            <div style={{ display: "flex", flexDirection: "column", flex: 1, minHeight: 0 }}>
+              <div style={{ padding: "8px 16px", borderBottom: "1px solid var(--cf-divider)", display: "flex", gap: 10, alignItems: "center", flexShrink: 0 }}>
+                <span style={{ fontSize: 11, color: "var(--cf-text-muted)", whiteSpace: "nowrap" }}>
+                  {q ? `${matches.length} ${matches.length === 1 ? "match" : "matches"}` : prereqMode ? `${lines.length} recorded prerequisite events · scanner has not run` : `${lines.length} lines`}
+                </span>
+                <div style={{ flex: 1 }}/>
+                <div className="log-search">
+                  <Icon name="search" size={13}/>
+                  <input ref={searchRef} className="log-search-input" placeholder="Search log…" aria-label="Search log" value={query} onChange={e => setQuery(e.target.value)}/>
+                  {q && <span className="log-search-count">{matches.length ? `${Math.min(matchIdx, matches.length - 1) + 1}/${matches.length}` : "0"}</span>}
+                  {q && (
+                    <>
+                      <button className="btn-icon xs focus-ring" title="Previous match" aria-label="Previous match" disabled={!matches.length}
+                        onClick={() => setMatchIdx(i => (i - 1 + matches.length) % matches.length)}><Icon name="chevron-up" size={13}/></button>
+                      <button className="btn-icon xs focus-ring" title="Next match" aria-label="Next match" disabled={!matches.length}
+                        onClick={() => setMatchIdx(i => (i + 1) % matches.length)}><Icon name="chevron-down" size={13}/></button>
+                    </>
+                  )}
+                </div>
+                <button className="btn-icon focus-ring" title="Download log" aria-label="Download log"
+                  onClick={() => downloadFile(`${cfg.name}-${cfg.commit}-${prereqMode ? "prerequisites" : "scan"}.log`, lines.map(l => `${l.t} ${l.lvl.toUpperCase()} ${l.m}`).join("\n"), "text/plain")}>
+                  <Icon name="download" size={13}/>
+                </button>
+              </div>
+              <pre ref={ref} className="sd-log-stream build-log-stream">
+                {lines.map((l, i) => (
+                  <div key={i} data-li={i} className={`sd-log-line sd-log-${l.lvl}${matches.includes(i) ? " log-line-hit" : ""}${i === activeLine ? " log-line-active" : ""}`}>
+                    <span className="sd-log-t">{l.t}</span>
+                    <span className="sd-log-lvl">{l.lvl.toUpperCase()}</span>
+                    <span className="sd-log-m">{renderMsg(l.m)}</span>
+                  </div>
+                ))}
+                {!q && live && <div className="sd-log-caret">▍</div>}
+              </pre>
+            </div>
+          )
+        ) : (
+          <div style={{ padding: "14px 16px", overflowY: "auto", flex: 1 }}>
+            <dl className="kv-grid">
+              <dt>Config</dt><dd className="mono">{cfg.name}</dd>
+              <dt>Flake</dt><dd className="mono">{cfg.flake}</dd>
+              <dt>Commit</dt><dd className="mono">{cfg.commit}</dd>
+              <dt>Revision</dt><dd>{revision}</dd>
+              <dt>Scan state</dt><dd>{meta.label}{cfg.recovery === "operator" ? " · operator recovery" : ""}</dd>
+              <dt>Trigger</dt><dd>{cfg.trigger || "—"}</dd>
+              <dt>{cfg.status === "retired" ? "Retired" : "Last scan"}</dt><dd>{cfg.lastScan}</dd>
+              {p && p.cache && <><dt>Cache</dt><dd className="mono">{p.cache}</dd></>}
+              {p && p.build && <><dt>Build</dt><dd className="mono">{p.build}</dd></>}
+              <dt>Scanner</dt><dd className="mono">vulnix {SCAN_POLICY.vulnixVersion}</dd>
+              <dt>CVE database</dt><dd>updated {SCAN_POLICY.dbAge}</dd>
+            </dl>
+            {cfg.found && (
+              <div style={{ marginTop: 18 }}>
+                <h3 style={{ fontSize: 12, fontWeight: 600, margin: "0 0 8px", color: "var(--cf-text-secondary)" }}>Findings</h3>
+                <div style={{ display: "flex", gap: 6 }}>
+                  <span className="chip chip-critical">{cfg.found.crit} critical</span>
+                  <span className="chip chip-warning">{cfg.found.high} high</span>
+                  <span className="chip chip-info">{cfg.found.med} medium</span>
+                </div>
+                {(cfg.found.crit > 0 || cfg.found.high > 0) && (
+                  <button className="btn btn-ghost focus-ring xs" style={{ marginTop: 10 }} onClick={() => onNavigate && onNavigate("cves")}>
+                    <Icon name="arrow-right" size={11}/> View these CVEs
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+        )}
+      </aside>
+    </>
+  );
+}
+
+Object.assign(window, { ScanLogDrawer, ScanRowNote, ScanRecoverDialog, ScanRetireDialog, ScanBulkRetireDialog,
+  scanSuperseded, scanDeployed, scanRetirable, scanTryRetire, scanTryRecover, scanWaitDays, scanPlural });
+
+</script>
+  <!-- resource-050 -->
+<script type="text/babel">
+// Scanning view — CVE scan pipeline status + schedule config
+// Prerequisite recovery UI (waiting for cache, blocked, retired, bulk retire) lives in ScanPrereq.jsx.
+
+// A scan is "active" while it's in the pipeline: running, waiting for a slot,
+// or waiting for the build's output to be confirmed in cache before it can run at all.
+const SCAN_ACTIVE_STATUSES = ["scanning","queued","awaiting"];
+
+function ScanningView({ onNavigate, coach }) {
+  const role = (coach && coach.role) || "admin";
+  const canAct = role !== "viewer";
   const [tab, setTab] = React.useState("active");
   const [configOpen, setConfigOpen] = React.useState(false);
-  const [logCfg, setLogCfg] = React.useState(null);
+  const [logId, setLogId] = React.useState(null);
+  const [patches, setPatches] = React.useState({});
+  const [dlg, setDlg] = React.useState(null);
+  const [flash, setFlash] = React.useState(null);
   const scanSel = useMultiSelect(tab);
-  const doneArc = useArchive("scans", SCAN_DONE);
+
+  const baseAll = React.useMemo(() => [
+    ...SCAN_CONFIGS,
+    ...SCAN_REQUESTS_EXTRA,
+    ...(typeof SCAN_COMPLETED_HISTORY !== "undefined" ? SCAN_COMPLETED_HISTORY : []),
+    ...SCAN_RETIRED,
+  ], []);
+  const baseMap = React.useMemo(() => new Map(baseAll.map(r => [r.id, r])), [baseAll]);
+  const all = React.useMemo(() => baseAll.map(r => patches[r.id] ? { ...r, ...patches[r.id] } : r), [baseAll, patches]);
+  const byId = (id) => all.find(r => r.id === id);
+
+  const active  = React.useMemo(() => all.filter(r => SCAN_ACTIVE_STATUSES.includes(r.status)), [all]);
+  const retired = React.useMemo(() => all.filter(r => r.status === "retired"), [all]);
+  // Completed holds terminal outcomes, including Blocked requests whose automatic recovery ended.
+  const done    = React.useMemo(() => all.filter(r => !SCAN_ACTIVE_STATUSES.includes(r.status) && r.status !== "retired"), [all]);
+  const doneArc = useArchive("scans", done);
+
+  const patch = React.useCallback((id, f) => setPatches(p => {
+    const cur = { ...baseMap.get(id), ...p[id] };
+    const nx = typeof f === "function" ? f(cur) : f;
+    return { ...p, [id]: { ...p[id], ...nx } };
+  }), [baseMap]);
+
+  React.useEffect(() => {
+    if (!flash) return;
+    const t = setTimeout(() => setFlash(null), 8000);
+    return () => clearTimeout(t);
+  }, [flash]);
+
+  // Only active requests count here. Retired requests never inflate these numbers.
+  const nScanning = active.filter(r => r.status === "scanning").length;
+  const nQueued   = active.filter(r => r.status === "queued").length;
+  const nWaiting  = active.filter(r => r.status === "awaiting").length;
+  const logCfg = logId ? byId(logId) : null;
+
+  const doRetire = (id) => {
+    const r = scanTryRetire(byId(id));
+    if (r.patch) patch(id, r.patch);
+    if (r.ok) setFlash({ tone: "ok", text: "Request retired. It left the active queue and is listed on the Retired tab." });
+    return r;
+  };
+  const doRecover = (id, kind) => {
+    const r = scanTryRecover(byId(id), kind);
+    if (r.ok) {
+      patch(id, r.patch);
+      setTab("active");
+      setFlash({ tone: "ok", text: "Recovery started. Crystal Forge is verifying cache availability; the request is back in Active with an Operator recovery indicator where it was superseded." });
+    }
+    return r;
+  };
+  const doBulk = (ids) => {
+    const next = {}; let skipped = 0;
+    ids.forEach(id => {
+      const r = scanTryRetire(byId(id));
+      if (r.patch) next[id] = { ...(patches[id] || {}), ...r.patch };
+      if (!r.ok) skipped++;
+    });
+    setPatches(p => ({ ...p, ...next }));
+    scanSel.clear();
+    return { skipped };
+  };
 
   return (
     <div style={{ display:"flex", flexDirection:"column", gap:16 }}>
@@ -75893,12 +76988,22 @@ function ScanningView({ onNavigate }) {
         </div>
       </div>
 
+      <div aria-live="polite">
+        {flash && (
+          <div className={`sd-callout sd-callout-${flash.tone}`} role="status" style={{ margin:0 }}>
+            <Icon name={flash.tone === "ok" ? "check" : "warn"} size={13} aria-hidden="true"/>
+            <div style={{ flex:1 }}>{flash.text}</div>
+            <button className="btn-icon xs focus-ring" aria-label="Dismiss" onClick={()=>setFlash(null)}><Icon name="x" size={12}/></button>
+          </div>
+        )}
+      </div>
+
       <div className="stat-strip">
         <div className="stat">
           <span className="stat-accent" style={{ "--stat-color":"#60a5fa" }}/>
           <div className="stat-label">Scanning now</div>
-          <div className="stat-value" style={{ color:"#60a5fa" }}>{SCAN_STATS.scanning}</div>
-          <div className="stat-meta">{SCAN_STATS.queued} queued · {SCAN_STATS.awaiting} awaiting closure</div>
+          <div className="stat-value" style={{ color:"#60a5fa" }}>{nScanning}</div>
+          <div className="stat-meta">{nQueued} queued · {nWaiting} waiting for cache</div>
         </div>
         <div className="stat">
           <span className="stat-accent" style={{ "--stat-color":"#fbbf24" }}/>
@@ -75912,7 +77017,7 @@ function ScanningView({ onNavigate }) {
           <div className="stat-value" style={{ color:"#9ca3af" }}>{SCAN_STATS.unscanned}</div>
         </div>
         <div className="stat" style={{ cursor: SCAN_STATS.failed>0 ? "pointer" : undefined }}
-          onClick={SCAN_STATS.failed>0 ? () => { setTab("completed"); const f = SCAN_CONFIGS.find(s=>s.status==="failed"); if (f) setLogCfg(f); } : undefined}
+          onClick={SCAN_STATS.failed>0 ? () => { setTab("completed"); const f = all.find(s=>s.status==="failed"); if (f) setLogId(f.id); } : undefined}
           title={SCAN_STATS.failed>0 ? "Open the failing scan's log" : undefined}>
           <span className="stat-accent" style={{ "--stat-color":"#f87171" }}/>
           <div className="stat-label">Failed</div>
@@ -75930,8 +77035,9 @@ function ScanningView({ onNavigate }) {
       <div className="card" style={{ overflow:"hidden" }}>
         <div className="sd-tabs" style={{ padding:"0 16px", borderBottom:"1px solid var(--cf-card-border)", display:"flex", alignItems:"center" }}>
           {[
-            { k:"active",    l:"Active",    n:SCAN_ACTIVE.length },
-            { k:"completed", l:"Completed", n:doneArc.include ? SCAN_DONE.length : SCAN_DONE.length - doneArc.archived.size },
+            { k:"active",    l:"Active",    n:active.length },
+            { k:"completed", l:"Completed", n:doneArc.include ? done.length : done.length - doneArc.archived.size },
+            { k:"retired",   l:"Retired",   n:retired.length },
           ].map(t => (
             <button key={t.k} className={`sd-tab focus-ring${tab===t.k?" active":""}`} onClick={()=>setTab(t.k)}>
               {t.l} <span className="sd-tab-badge">{t.n}</span>
@@ -75940,14 +77046,28 @@ function ScanningView({ onNavigate }) {
         </div>
         <ScanQueue
           scope={tab}
-          rows={tab === "active" ? SCAN_ACTIVE : SCAN_DONE}
+          rows={tab === "active" ? active : tab === "completed" ? done : retired}
           arc={tab === "completed" ? doneArc : null}
-          onNavigate={onNavigate} sel={scanSel} onOpenLog={setLogCfg}/>
+          canAct={canAct}
+          onNavigate={onNavigate} sel={scanSel} onOpenLog={(s)=>setLogId(s.id)}
+          onDialog={(kind, id)=>setDlg({ kind, id })}
+          onBulk={(mode, ids, filters)=>setDlg({ kind:"bulk", mode, ids, filters })}/>
       </div>
 
-      {logCfg && <ScanLogDrawer cfg={logCfg} onClose={()=>setLogCfg(null)} onNavigate={onNavigate}/>}
+      {logCfg && <ScanLogDrawer cfg={logCfg} role={role} onClose={()=>setLogId(null)} onNavigate={onNavigate}
+        actions={{ patch, dialog:(kind, id)=>setDlg({ kind, id }) }}/>}
 
       {configOpen && <ScanScheduleModal onClose={()=>setConfigOpen(false)}/>}
+
+      {dlg && (dlg.kind === "recover" || dlg.kind === "retry") && byId(dlg.id) && (
+        <ScanRecoverDialog cfg={byId(dlg.id)} kind={dlg.kind} onClose={()=>setDlg(null)} onConfirm={()=>doRecover(dlg.id, dlg.kind)}/>
+      )}
+      {dlg && dlg.kind === "retire" && byId(dlg.id) && (
+        <ScanRetireDialog cfg={byId(dlg.id)} onClose={()=>setDlg(null)} onConfirm={()=>doRetire(dlg.id)}/>
+      )}
+      {dlg && dlg.kind === "bulk" && (
+        <ScanBulkRetireDialog mode={dlg.mode} all={all} ids={dlg.ids} filters={dlg.filters} onApply={doBulk} onClose={()=>setDlg(null)}/>
+      )}
 
       <BulkBar count={scanSel.size} onClear={scanSel.clear}>
         {tab === "completed" ? (() => {
@@ -75960,30 +77080,36 @@ function ScanningView({ onNavigate }) {
               <Icon name="archive" size={12} /> {allArchived ? `Restore ${ids.length}` : `Archive ${ids.length}`}
             </button>
           );
-        })() : (
-          <button className="btn btn-danger xs focus-ring"
-            onClick={() => { alert(`Cancelling ${scanSel.size} scan${scanSel.size===1?"":"s"}…`); scanSel.clear(); }}>
-            <Icon name="x" size={12} /> Cancel {scanSel.size} scan{scanSel.size===1?"":"s"}
-          </button>
-        )}
+        })() : (() => {
+          const picked = [...scanSel.ids].map(byId).filter(Boolean);
+          const cancel = picked.filter(r => r.status === "scanning" || r.status === "queued");
+          const retire = picked.filter(r => canAct && scanRetirable(r));
+          return (
+            <>
+              {retire.length > 0 && (
+                <button className="btn btn-danger xs focus-ring"
+                  onClick={() => setDlg({ kind:"bulk", mode:"selection", ids: retire.map(r => r.id) })}>
+                  <Icon name="archive" size={12} /> Retire requests…
+                </button>
+              )}
+              {cancel.length > 0 && (
+                <button className="btn btn-danger xs focus-ring"
+                  onClick={() => { alert(`Cancelling ${cancel.length} scan${cancel.length===1?"":"s"}…`); scanSel.clear(); }}>
+                  <Icon name="x" size={12} /> Cancel {cancel.length} scan{cancel.length===1?"":"s"}
+                </button>
+              )}
+            </>
+          );
+        })()}
       </BulkBar>
     </div>
   );
 }
 
-// A scan is "active" while it's in the pipeline: running, waiting for a slot,
-// or blocked on a build/cache push it needs before it can run at all.
-const SCAN_ACTIVE_STATUSES = ["scanning","queued","awaiting"];
-const SCAN_ACTIVE = SCAN_CONFIGS.filter(s => SCAN_ACTIVE_STATUSES.includes(s.status));
-const SCAN_DONE   = [
-  ...SCAN_CONFIGS.filter(s => !SCAN_ACTIVE_STATUSES.includes(s.status)),
-  ...(typeof SCAN_COMPLETED_HISTORY !== "undefined" ? SCAN_COMPLETED_HISTORY : []),
-];
-
 // Relative timestamps sort by age, so "12m ago" ranks ahead of "3d ago".
 function scanAgeMins(v) {
   if (!v) return Infinity;
-  if (/scanning|pending|waiting/i.test(v)) return -1;
+  if (/scanning|pending|waiting|just now/i.test(v)) return -1;
   if (/never/i.test(v)) return Infinity;
   const n = parseFloat(v);
   if (isNaN(n)) return Infinity;
@@ -75994,25 +77120,28 @@ function scanAgeMins(v) {
   return n;
 }
 const SCAN_SEV = (f) => f ? f.crit * 10000 + f.high * 100 + f.med : -1;
-const SCAN_STATUS_ORDER = ["failed","awaiting","scanning","queued","stale","complete","unscanned"];
+const SCAN_STATUS_ORDER = ["failed","blocked","awaiting","scanning","queued","stale","complete","unscanned","retired"];
 
-function ScanQueue({ rows, scope, onNavigate, sel, onOpenLog, arc }) {
+function ScanQueue({ rows, scope, onNavigate, sel, onOpenLog, arc, canAct, onDialog, onBulk }) {
   const [query, setQuery] = React.useState("");
+  // Scan state (execution) and revision state are separate filters.
   const [status, setStatus] = React.useState("all");
-  const [fresh, setFresh] = React.useState("all");
-  const [latestOnly, setLatestOnly] = React.useState(false);
+  const [rev, setRev] = React.useState("all");
+  const [reason, setReason] = React.useState("all");
   const [sort, setSort] = React.useState({ key:"status", dir:"asc" });
-  React.useEffect(() => { setQuery(""); setStatus("all"); setFresh("all"); }, [scope]);
+  React.useEffect(() => { setQuery(""); setStatus("all"); setRev("all"); setReason("all"); }, [scope]);
 
   const q = query.trim().toLowerCase();
+  // Latest = newest non-superseded revision per flake.
   const latestIds = React.useMemo(
-    () => (typeof latestPerFlake === "function" ? latestPerFlake(rows) : new Set()), [rows]);
+    () => (typeof latestPerFlake === "function" ? latestPerFlake(rows.filter(r => !scanSuperseded(r))) : new Set()), [rows]);
+
+  const textMatch = (r) => !q || r.name.toLowerCase().includes(q) || r.flake.toLowerCase().includes(q) || (r.commit||"").toLowerCase().includes(q);
+  const revMatch = (r) => rev === "all" || (rev === "latest" ? latestIds.has(r.id) : rev === "deployed" ? scanDeployed(r) : scanSuperseded(r));
+  const reasonMatch = (r) => reason === "all" || (r.retired && r.retired.reason === reason);
 
   const filtered = (arc ? arc.visible(rows) : rows).filter(r =>
-    (status === "all" || r.status === status) &&
-    (fresh === "all" || r.freshness === fresh) &&
-    (!latestOnly || latestIds.has(r.id)) &&
-    (!q || r.name.toLowerCase().includes(q) || r.flake.toLowerCase().includes(q) || (r.commit||"").toLowerCase().includes(q))
+    (status === "all" || r.status === status) && revMatch(r) && reasonMatch(r) && textMatch(r)
   );
 
   const sorted = React.useMemo(() => {
@@ -76020,7 +77149,7 @@ function ScanQueue({ rows, scope, onNavigate, sel, onOpenLog, arc }) {
     const val = (r) => {
       switch (sort.key) {
         case "name":     return r.name;
-        case "freshness":return ["deployed","recent","archived"].indexOf(r.freshness);
+        case "freshness":return scanDeployed(r) ? 0 : scanSuperseded(r) ? 2 : 1;
         case "status":   return SCAN_STATUS_ORDER.indexOf(r.status);
         case "findings": return -SCAN_SEV(r.found);
         case "lastScan": return scanAgeMins(r.lastScan);
@@ -76036,40 +77165,49 @@ function ScanQueue({ rows, scope, onNavigate, sel, onOpenLog, arc }) {
   }, [filtered, sort]);
 
   const statuses = SCAN_STATUS_ORDER.filter(k => rows.some(r => r.status === k));
-  const selectable = scope === "completed" ? sorted : sorted.filter(r => r.status === "scanning" || r.status === "queued");
+  const isSelectable = (s) => scope === "completed" || (scope === "active" && (s.status === "scanning" || s.status === "queued" || (canAct && scanRetirable(s))));
+  const selectable = sorted.filter(isSelectable);
   // Count what retention is hiding from the rows the other filters would keep.
   const archivedHidden = arc ? rows.filter(r =>
-    arc.archived.has(r.id) &&
-    (status === "all" || r.status === status) &&
-    (fresh === "all" || r.freshness === fresh) &&
-    (!q || r.name.toLowerCase().includes(q) || r.flake.toLowerCase().includes(q) || (r.commit||"").toLowerCase().includes(q))
+    arc.archived.has(r.id) && (status === "all" || r.status === status) && revMatch(r) && textMatch(r)
   ).length : 0;
+  const supersededWaits = rows.filter(r => r.status === "awaiting" && scanSuperseded(r)).length;
+  const resetAll = () => { setQuery(""); setStatus("all"); setRev("all"); setReason("all"); };
 
   return (
     <>
       <div className="scan-toolbar">
         <div className="q-search" style={{ maxWidth:250 }}>
           <Icon name="search" size={13}/>
-          <input className="q-search-input" placeholder={scope==="active"?"Search the scan queue…":"Search completed scans…"}
+          <input className="q-search-input" aria-label="Search scans"
+            placeholder={scope==="active"?"Search the scan queue…":scope==="retired"?"Search retired requests…":"Search completed scans…"}
             value={query} onChange={e=>setQuery(e.target.value)}/>
-          {q && <button className="btn-icon xs focus-ring" title="Clear search" onClick={()=>setQuery("")}><Icon name="x" size={13}/></button>}
+          {q && <button className="btn-icon xs focus-ring" title="Clear search" aria-label="Clear search" onClick={()=>setQuery("")}><Icon name="x" size={13}/></button>}
         </div>
-        <select className="input filter-select focus-ring" style={{ width:"auto" }} value={status} onChange={e=>setStatus(e.target.value)}>
-          <option value="all">All statuses</option>
+        <select className="input filter-select focus-ring" aria-label="Scan state" style={{ width:"auto" }} value={status} onChange={e=>setStatus(e.target.value)}>
+          <option value="all">All scan states</option>
           {statuses.map(k => <option key={k} value={k}>{SCAN_STATUS_META[k].label}</option>)}
         </select>
-        {rows.length > 0 && rows.some(r => r.freshness !== rows[0].freshness) && (
-          <select className="input filter-select focus-ring" style={{ width:"auto" }} value={fresh} onChange={e=>setFresh(e.target.value)}>
-            <option value="all">All revisions</option>
-            <option value="deployed">Deployed</option>
-            <option value="recent">Recent</option>
-            <option value="archived">Superseded</option>
+        <select className="input filter-select focus-ring" aria-label="Revision" style={{ width:"auto" }} value={rev} onChange={e=>setRev(e.target.value)}>
+          <option value="all">All revisions</option>
+          <option value="latest">Latest</option>
+          <option value="deployed">Deployed</option>
+          <option value="superseded">Superseded</option>
+        </select>
+        {scope === "retired" && (
+          <select className="input filter-select focus-ring" aria-label="Retirement reason" style={{ width:"auto" }} value={reason} onChange={e=>setReason(e.target.value)}>
+            <option value="all">Any reason</option>
+            <option value="superseded">Superseded</option>
+            <option value="operator">Dismissed by an operator</option>
           </select>
         )}
-        <button className={`btn btn-ghost xs focus-ring${latestOnly?" active-filter":""}`} onClick={()=>setLatestOnly(v=>!v)}
-          title="Show only the most recent revision per flake">
-          <Icon name="star" size={12}/> Latest per flake
-        </button>
+        {scope === "active" && canAct && (
+          <button className="btn btn-ghost xs focus-ring" disabled={supersededWaits === 0}
+            title={supersededWaits ? "Preview and retire unstarted requests for superseded revisions" : "No superseded requests are waiting for cache"}
+            onClick={()=>onBulk("superseded", [], { q: query.trim() })}>
+            <Icon name="archive" size={12}/> Retire superseded waits…
+          </button>
+        )}
         <span className="filter-count" style={{ marginLeft:"auto" }}>{sorted.length} of {rows.length}</span>
         {arc && <ArchiveControls kind="scans" arc={arc} hidden={archivedHidden} label="scans"/>}
         {selectable.length > 0 && <MultiSelectHint />}
@@ -76077,32 +77215,32 @@ function ScanQueue({ rows, scope, onNavigate, sel, onOpenLog, arc }) {
       {sorted.length === 0 ? (
         rows.length === 0 && scope === "active" ? (
           <div className="empty" style={{ margin:24 }}><h3>Nothing in the scan queue</h3><div>Every tracked config has a result. New scans are enqueued on build and on the schedule.</div></div>
+        ) : rows.length === 0 && scope === "retired" ? (
+          <div className="empty" style={{ margin:24 }}><h3>No retired requests</h3><div>Requests that are superseded before they start, or dismissed by an operator, are listed here. They never count toward coverage.</div></div>
         ) : archivedHidden > 0 && !arc.include ? (
           <div className="q-empty"><Icon name="archive" size={20}/><div>{archivedHidden.toLocaleString()} matching scan{archivedHidden===1?" is":"s are"} archived under the current retention rules.</div><button className="btn btn-ghost xs focus-ring" onClick={()=>arc.setInclude(true)}>Include archived</button></div>
         ) : (
         <div className="q-empty">
           <Icon name="search" size={20}/>
           <div>No scans match these filters.</div>
-          <button className="btn btn-ghost xs focus-ring" onClick={()=>{ setQuery(""); setStatus("all"); setFresh("all"); setLatestOnly(false); }}>Reset filters</button>
+          <button className="btn btn-ghost xs focus-ring" onClick={resetAll}>Reset filters</button>
         </div>
         )
       ) : (
-        <ScanTable rows={sorted} onNavigate={onNavigate} sel={sel} onOpenLog={onOpenLog} sort={sort} onSort={setSort} showFreshness={true} arc={arc} selectAll={scope==="completed"} timeLabel={scope === "completed" ? "Scanned" : "Queued"}/>
+        <ScanTable rows={sorted} latestIds={latestIds} onNavigate={onNavigate} sel={sel} onOpenLog={onOpenLog} sort={sort} onSort={setSort} showFreshness={true} arc={arc}
+          isSelectable={isSelectable} canAct={canAct} onDialog={onDialog}
+          timeLabel={scope === "completed" ? "Scanned" : scope === "retired" ? "Retired" : "Queued"}/>
       )}
     </>
   );
 }
 
-function ScanTable({ rows, onNavigate, sel, onOpenLog, sort, onSort, showFreshness = true, arc, selectAll, timeLabel = "Last scan" }) {
-  const latestIds = React.useMemo(() => (typeof latestPerFlake === "function" ? latestPerFlake(rows) : new Set()), [rows]);
-  const freshChip = (f) => {
-    const map = { deployed:["chip-healthy","deployed"], recent:["chip-info","recent"], archived:["chip-unknown","superseded"] };
-    const [cls,label] = map[f] || ["chip-unknown",f];
+function ScanTable({ rows, latestIds, onNavigate, sel, onOpenLog, sort, onSort, showFreshness = true, arc, isSelectable, canAct, onDialog, timeLabel = "Last scan" }) {
+  const freshChip = (s) => {
+    const [cls,label] = scanDeployed(s) ? ["chip-healthy","deployed"] : scanSuperseded(s) ? ["chip-unknown","superseded"] : ["chip-info","recent"];
     return <span className={`chip ${cls}`} style={{ fontSize:10 }}>{label}</span>;
   };
-  const isCancellable = (s) => s.status === "scanning" || s.status === "queued";
-  const isSelectable = (s) => selectAll || isCancellable(s);
-  const cancellableIds = sel ? rows.filter(isSelectable).map(s => s.id) : [];
+  const selectableIds = sel ? rows.filter(isSelectable).map(s => s.id) : [];
   const SortTh = ({ k, children, align }) => {
     if (!onSort) return <th style={align?{textAlign:align}:undefined}>{children}</th>;
     const on = sort && sort.key === k;
@@ -76134,28 +77272,28 @@ function ScanTable({ rows, onNavigate, sel, onOpenLog, sort, onSort, showFreshne
         {rows.map(s => {
           const meta = SCAN_STATUS_META[s.status];
           const checked = sel && sel.has(s.id);
+          const canSel = sel && isSelectable(s);
           return (
             <tr key={s.id}
-              className={`row-clickable ${sel && isSelectable(s) ? "selectable " : ""}${checked ? "row-checked" : ""}${arc?.isArchived(s) ? " q-row-archived" : ""}`}
+              className={`row-clickable ${canSel ? "selectable " : ""}${checked ? "row-checked" : ""}${arc?.isArchived(s) ? " q-row-archived" : ""}`}
               onMouseDown={sel ? (e)=>{ if(e.shiftKey) e.preventDefault(); } : undefined}
-              onClick={sel ? (e)=>{ if (e.shiftKey || e.metaKey || e.ctrlKey) { sel.handleClick(e, s.id, cancellableIds); } else { onOpenLog?.(s); } } : ()=>onOpenLog?.(s)}>
+              onClick={sel ? (e)=>{ if (e.shiftKey || e.metaKey || e.ctrlKey) { sel.handleClick(e, s.id, selectableIds); } else { onOpenLog?.(s); } } : ()=>onOpenLog?.(s)}>
               <td>
                 <div style={{ fontWeight:600, fontSize:13, display:"flex", alignItems:"center", gap:6 }}>{s.name}{s.mode && s.mode !== "managed" && <MgmtChip mode={s.mode}/>}</div>
                 <div className={`mono${latestIds.has(s.id)?" commit-latest":""}`} style={{ fontSize:11, color:"var(--cf-text-muted)" }}>{s.flake} · {latestIds.has(s.id) && <Icon name="star" size={9} className="latest-star" style={{ marginRight:2, verticalAlign:"-1px" }}/>}{s.commit}</div>
               </td>
-              {showFreshness && <td>{freshChip(s.freshness)}</td>}
+              {showFreshness && <td>{freshChip(s)}</td>}
               <td>
                 <span className={`chip ${meta.cls}`}><span className="chip-dot" style={{ background:meta.color }}/>{meta.label}</span>
+                {s.recovery === "operator" && s.status === "awaiting" && <span className="chip chip-info" style={{ fontSize:10, marginLeft:4 }}><Icon name="user" size={9}/> Operator recovery</span>}
                 {arc?.isArchived(s) && <ArchivedChip reason={arc.reason(s)}/>}
-                {/* vulnix reports no progress — only that it is running. Show elapsed instead of a fake bar. */}
+                {/* vulnix reports no progress, only that it is running. Show elapsed instead of a fake bar. */}
                 {s.status==="scanning" && s.startedAgo && (
                   <div style={{ fontSize:10, color:"var(--cf-text-muted)", marginTop:3, display:"flex", alignItems:"center", gap:5 }}>
                     <span className="scan-pulse"/> running <LiveDuration dur={s.startedAgo} live style={{ fontSize:10, color:"var(--cf-text-muted)" }}/>
                   </div>
                 )}
-                {s.status==="awaiting" && s.awaitingDetail && (
-                  <div style={{ fontSize:10, color:"var(--cf-text-muted)", marginTop:3, maxWidth:190 }}>{s.awaitingDetail}</div>
-                )}
+                <ScanRowNote s={s}/>
                 {s.error && (
                   <button className="scan-err-link focus-ring" onClick={(e)=>{ e.stopPropagation(); onOpenLog?.(s); }} title="Open full scan log">
                     {s.error} <Icon name="arrow-right" size={9}/>
@@ -76176,10 +77314,16 @@ function ScanTable({ rows, onNavigate, sel, onOpenLog, sort, onSort, showFreshne
               <td>{s.trigger ? <span className="chip chip-unknown" style={{ fontSize:10 }}>{s.trigger}</span> : <span style={{ fontSize:11, color:"var(--cf-text-muted)" }}>—</span>}</td>
               <td>
                 <div className="row-actions">
-                  <button className="btn-icon focus-ring" title="View scan log" onClick={(e)=>{ e.stopPropagation(); onOpenLog?.(s); }}><Icon name="terminal" size={14}/></button>
-                  <button className="btn-icon focus-ring" title="Rescan now" onClick={(e)=>e.stopPropagation()}><Icon name="sync" size={14}/></button>
+                  <button className="btn-icon focus-ring" title={s.status === "awaiting" || s.status === "blocked" || s.status === "retired" ? "View details" : "View scan log"} aria-label="View details" onClick={(e)=>{ e.stopPropagation(); onOpenLog?.(s); }}><Icon name="terminal" size={14}/></button>
+                  {s.status === "retired" ? (
+                    canAct && <button className="btn-icon focus-ring" title="Recover historical scan…" aria-label="Recover historical scan" onClick={(e)=>{ e.stopPropagation(); onDialog("recover", s.id); }}><Icon name="rollback" size={14}/></button>
+                  ) : s.status === "blocked" ? (
+                    canAct && <button className="btn-icon focus-ring" title="Retry recovery…" aria-label="Retry recovery" onClick={(e)=>{ e.stopPropagation(); onDialog("retry", s.id); }}><Icon name="sync" size={14}/></button>
+                  ) : s.status === "awaiting" ? null : (
+                    <button className="btn-icon focus-ring" title="Rescan now" aria-label="Rescan now" onClick={(e)=>e.stopPropagation()}><Icon name="sync" size={14}/></button>
+                  )}
                   {s.found && (s.found.crit>0||s.found.high>0) && (
-                    <button className="btn-icon focus-ring" title="View CVEs" onClick={(e)=>{ e.stopPropagation(); onNavigate("cves"); }}><Icon name="arrow-right" size={14}/></button>
+                    <button className="btn-icon focus-ring" title="View CVEs" aria-label="View CVEs" onClick={(e)=>{ e.stopPropagation(); onNavigate("cves"); }}><Icon name="arrow-right" size={14}/></button>
                   )}
                 </div>
               </td>
@@ -76188,183 +77332,6 @@ function ScanTable({ rows, onNavigate, sel, onOpenLog, sort, onSort, showFreshne
         })}
       </tbody>
     </table>
-  );
-}
-
-// Scan log drawer — full vulnix output for one config, with search. Same tray shell as
-// the build/eval log drawers so "open the log" behaves identically across the app.
-function ScanLogDrawer({ cfg, onClose, onNavigate }) {
-  const [tab, setTab] = React.useState("log");
-  const lines = React.useMemo(() => scanLogLines(cfg), [cfg.id]);
-  const [query, setQuery] = React.useState("");
-  const [matchIdx, setMatchIdx] = React.useState(0);
-  const ref = React.useRef(null);
-  const searchRef = React.useRef(null);
-  const meta = SCAN_STATUS_META[cfg.status];
-  const live = cfg.status === "scanning";
-
-  const q = query.trim().toLowerCase();
-  const matches = React.useMemo(() =>
-    q ? lines.map((l, i) => l.m.toLowerCase().includes(q) || l.t.includes(q) ? i : -1).filter(i => i >= 0) : [],
-    [q, lines]);
-
-  React.useEffect(() => {
-    const onKey = (e) => { if (e.key === "Escape") onClose(); };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [onClose]);
-  React.useEffect(() => { if (ref.current && !q) ref.current.scrollTop = ref.current.scrollHeight; }, [tab]);
-  React.useEffect(() => { setMatchIdx(0); }, [q]);
-
-  const renderMsg = (m) => {
-    if (!q) return m;
-    const lo = m.toLowerCase();
-    const out = []; let from = 0, idx;
-    while ((idx = lo.indexOf(q, from)) !== -1) {
-      if (idx > from) out.push(m.slice(from, idx));
-      out.push(<mark key={idx} className="log-hit">{m.slice(idx, idx + q.length)}</mark>);
-      from = idx + q.length;
-    }
-    out.push(m.slice(from));
-    return out;
-  };
-  const activeLine = matches.length ? matches[Math.min(matchIdx, matches.length-1)] : -1;
-  const failed = cfg.status === "failed";
-
-  return (
-    <>
-      <div className="fl-tray-backdrop" onClick={onClose}/>
-      <aside className="fl-tray" style={{ width:"min(900px,100vw)", display:"flex", flexDirection:"column" }}>
-        <div className="panel-head">
-          <div className="panel-title">
-            <h2><Icon name="shield" size={14} style={{ opacity:0.7 }}/> {cfg.name}</h2>
-            <span className="fqdn mono">{cfg.flake} · {cfg.commit}</span>
-          </div>
-          <button className="btn-icon focus-ring" onClick={onClose} aria-label="Close"><Icon name="x" size={16}/></button>
-        </div>
-
-        <div style={{ padding:"10px 16px", borderBottom:"1px solid var(--cf-divider)", display:"flex", gap:8, alignItems:"center", flexWrap:"wrap", flexShrink:0 }}>
-          <span className={`chip ${meta.cls}`}><span className="chip-dot" style={{ background:meta.color }}/>{meta.label}</span>
-          {cfg.trigger && <span className="chip chip-unknown" style={{ fontSize:10 }}>{cfg.trigger}</span>}
-          <span style={{ fontSize:11.5, color:"var(--cf-text-muted)" }}>{cfg.lastScan}</span>
-          {cfg.found && (
-            <div style={{ display:"flex", gap:4, marginLeft:"auto" }}>
-              {cfg.found.crit>0 && <span className="chip chip-critical" style={{ fontSize:10 }}>{cfg.found.crit}C</span>}
-              {cfg.found.high>0 && <span className="chip chip-warning" style={{ fontSize:10 }}>{cfg.found.high}H</span>}
-              {cfg.found.med>0  && <span className="chip chip-info" style={{ fontSize:10 }}>{cfg.found.med}M</span>}
-            </div>
-          )}
-        </div>
-
-        {cfg.status === "awaiting" && (
-          <div style={{ margin:"12px 16px 0", padding:"10px 12px", borderRadius:8, border:"1px solid var(--cf-card-border)", background:"var(--cf-subtle-bg)", display:"flex", gap:9, alignItems:"flex-start", flexShrink:0 }}>
-            <Icon name="clock" size={14} style={{ color:"#94a3b8", flexShrink:0, marginTop:1 }}/>
-            <div style={{ minWidth:0 }}>
-              <div style={{ fontSize:12.5, fontWeight:600, color:"var(--cf-text-primary)" }}>
-                {cfg.awaiting === "building" ? "Waiting on the build" : "Closure not available to any scanner"}
-              </div>
-              <div style={{ fontSize:11.5, color:"var(--cf-text-muted)", marginTop:3 }}>
-                {cfg.awaitingDetail}. Scanning is async from building — vulnix needs the realised closure in the store or on a reachable substituter. This scan starts on its own once the closure lands; no action needed unless it stays here.
-              </div>
-              <div style={{ display:"flex", gap:6, marginTop:8 }}>
-                <button className="btn btn-ghost focus-ring xs" onClick={()=>onNavigate?.(cfg.awaiting === "building" ? "builds" : "caches", cfg.awaiting === "building" ? { sha: cfg.commit, flake: cfg.flake } : undefined)}>
-                  <Icon name={cfg.awaiting === "building" ? "build" : "cache"} size={11}/> {cfg.awaiting === "building" ? "Go to build" : "Check caches"}
-                </button>
-                <button className="btn btn-ghost focus-ring xs"><Icon name="sync" size={11}/> Check now</button>
-              </div>
-            </div>
-          </div>
-        )}
-        {failed && (
-          <div style={{ margin:"12px 16px 0", padding:"10px 12px", borderRadius:8, border:"1px solid rgba(248,113,113,0.35)", background:"rgba(248,113,113,0.07)", display:"flex", gap:9, alignItems:"flex-start", flexShrink:0 }}>
-            <Icon name="warn" size={14} style={{ color:"#f87171", flexShrink:0, marginTop:1 }}/>
-            <div style={{ minWidth:0 }}>
-              <div style={{ fontSize:12.5, fontWeight:600, color:"#fca5a5" }}>{cfg.error}</div>
-              <div style={{ fontSize:11.5, color:"var(--cf-text-muted)", marginTop:3 }}>
-                vulnix needs the config's derivation closure in the store. Build this config (or fetch it from a cache) and rescan.
-              </div>
-              <div style={{ display:"flex", gap:6, marginTop:8 }}>
-                <button className="btn btn-ghost focus-ring xs" onClick={()=>onNavigate?.("builds", { sha: cfg.commit, flake: cfg.flake })}><Icon name="build" size={11}/> Go to build</button>
-                <button className="btn btn-ghost focus-ring xs"><Icon name="sync" size={11}/> Retry scan</button>
-              </div>
-            </div>
-          </div>
-        )}
-
-        <div className="sd-tabs" style={{ padding:"0 16px", borderBottom:"1px solid var(--cf-card-border)", flexShrink:0, marginTop:12 }}>
-          {[{ k:"log", l:"Log" }, { k:"details", l:"Details" }].map(t => (
-            <button key={t.k} className={`sd-tab focus-ring${tab===t.k?" active":""}`} onClick={()=>setTab(t.k)}>{t.l}</button>
-          ))}
-        </div>
-
-        {tab === "log" ? (
-          <div style={{ display:"flex", flexDirection:"column", flex:1, minHeight:0 }}>
-            <div style={{ padding:"8px 16px", borderBottom:"1px solid var(--cf-divider)", display:"flex", gap:10, alignItems:"center", flexShrink:0 }}>
-              <span style={{ fontSize:11, color:"var(--cf-text-muted)", whiteSpace:"nowrap" }}>
-                {q ? `${matches.length} ${matches.length===1?"match":"matches"}` : `${lines.length} lines`}
-              </span>
-              <div style={{ flex:1 }}/>
-              <div className="log-search">
-                <Icon name="search" size={13}/>
-                <input ref={searchRef} className="log-search-input" placeholder="Search log…" value={query} onChange={e=>setQuery(e.target.value)}/>
-                {q && <span className="log-search-count">{matches.length ? `${Math.min(matchIdx,matches.length-1)+1}/${matches.length}` : "0"}</span>}
-                {q && (
-                  <>
-                    <button className="btn-icon xs focus-ring" title="Previous match" disabled={!matches.length}
-                      onClick={()=>setMatchIdx(i=>(i-1+matches.length)%matches.length)}><Icon name="chevron-up" size={13}/></button>
-                    <button className="btn-icon xs focus-ring" title="Next match" disabled={!matches.length}
-                      onClick={()=>setMatchIdx(i=>(i+1)%matches.length)}><Icon name="chevron-down" size={13}/></button>
-                  </>
-                )}
-              </div>
-              <button className="btn-icon focus-ring" title="Download log"
-                onClick={()=>downloadFile(`${cfg.name}-${cfg.commit}-scan.log`, lines.map(l=>`${l.t} ${l.lvl.toUpperCase()} ${l.m}`).join("\n"), "text/plain")}>
-                <Icon name="download" size={13}/>
-              </button>
-            </div>
-            <pre ref={ref} className="sd-log-stream build-log-stream">
-              {lines.map((l,i) => (
-                <div key={i} data-li={i} className={`sd-log-line sd-log-${l.lvl}${matches.includes(i) ? " log-line-hit" : ""}${i===activeLine ? " log-line-active" : ""}`}>
-                  <span className="sd-log-t">{l.t}</span>
-                  <span className="sd-log-lvl">{l.lvl.toUpperCase()}</span>
-                  <span className="sd-log-m">{renderMsg(l.m)}</span>
-                </div>
-              ))}
-              {!q && live && <div className="sd-log-caret">▍</div>}
-            </pre>
-          </div>
-        ) : (
-          <div style={{ padding:"14px 16px", overflowY:"auto", flex:1 }}>
-            <dl className="kv-grid">
-              <dt>Config</dt><dd className="mono">{cfg.name}</dd>
-              <dt>Flake</dt><dd className="mono">{cfg.flake}</dd>
-              <dt>Commit</dt><dd className="mono">{cfg.commit}</dd>
-              <dt>Freshness</dt><dd>{cfg.freshness}</dd>
-              <dt>Status</dt><dd>{meta.label}</dd>
-              <dt>Trigger</dt><dd>{cfg.trigger || "—"}</dd>
-              <dt>Last scan</dt><dd>{cfg.lastScan}</dd>
-              <dt>Scanner</dt><dd className="mono">vulnix {SCAN_POLICY.vulnixVersion}</dd>
-              <dt>CVE database</dt><dd>updated {SCAN_POLICY.dbAge}</dd>
-            </dl>
-            {cfg.found && (
-              <div style={{ marginTop:18 }}>
-                <h3 style={{ fontSize:12, fontWeight:600, margin:"0 0 8px", color:"var(--cf-text-secondary)" }}>Findings</h3>
-                <div style={{ display:"flex", gap:6 }}>
-                  <span className="chip chip-critical">{cfg.found.crit} critical</span>
-                  <span className="chip chip-warning">{cfg.found.high} high</span>
-                  <span className="chip chip-info">{cfg.found.med} medium</span>
-                </div>
-                {(cfg.found.crit>0 || cfg.found.high>0) && (
-                  <button className="btn btn-ghost focus-ring xs" style={{ marginTop:10 }} onClick={()=>onNavigate?.("cves")}>
-                    <Icon name="arrow-right" size={11}/> View these CVEs
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </aside>
-    </>
   );
 }
 
@@ -76434,7 +77401,7 @@ function ScanScheduleModal({ onClose }) {
 Object.assign(window, { ScanningView });
 
 </script>
-  <!-- resource-050 -->
+  <!-- resource-051 -->
 <script type="text/babel">
 // Access Tokens (CFAT) — Profile & Preferences self-service card
 // Spec: CF-AGENT-ACCESS-001 v1.1 §10.1–10.4. Operator-first; no Admin step.
@@ -76456,6 +77423,19 @@ const CFAT_SCOPES = [
   { key: "poams:verify",    label: "Verify POA&Ms",                minRole: "operator", gate: "soon" },
 ];
 const CFAT_READ = ["cves:read", "poams:read", "provenance:read"];
+const CFAT_REST_SCOPES = [
+  { key: "cves:read",    label: "Read CVEs",    minRole: "viewer", gate: "v1" },
+  { key: "poams:read",   label: "Read POA&Ms",  minRole: "viewer", gate: "v1" },
+  { key: "systems:read", label: "Read systems", minRole: "viewer", gate: "v1" },
+];
+const CFAT_REST_DEFAULT = ["cves:read", "poams:read", "systems:read"];
+const CFAT_AUD = {
+  mcp: { label: "AI agent (MCP)", type: "MCP", detail: "MCP (mcp)", help: "For coding agents over the MCP endpoint." },
+  api: { label: "Integration (REST API)", type: "REST API", detail: "REST API (api)", help: "For dashboards and tools that call the REST API (GET only)." },
+};
+const cfatAud = (t) => (t && t.aud === "api" ? "api" : "mcp");
+const CFAT_REST_URL = "https://<host>/api/v1";
+const CFAT_REST_CURL = `curl -H "Authorization: Bearer $CF_API_TOKEN" https://<host>/api/v1/systems`;
 
 const CFAT_PERSONAS = {
   operator: { label: "Operator", who: "Jordan Park", source: "oidc", envs: ["production", "staging"] },
@@ -76466,6 +77446,7 @@ const CFAT_PERSONAS = {
 const CFAT_SEED = {
   operator: [
     { id: "8d12", name: "OpenCode - Sledge", envs: ["staging"], scopes: CFAT_READ, created: "Nov 2", lastUsed: "2h ago", expires: "Dec 2", status: "active" },
+    { id: "5e7a", name: "Grafana fleet dashboard", aud: "api", envs: ["staging"], scopes: CFAT_REST_DEFAULT, created: "Nov 8", lastUsed: "1h ago", expires: "Dec 8", status: "active" },
     { id: "41af", name: "Claude Code - laptop", envs: ["production", "staging"], scopes: ["cves:read", "poams:read"], created: "Oct 19", lastUsed: "yesterday", expires: "Nov 18", status: "expiring",
       unavailable: [] },
     { id: "c07e", name: "Triage spike", envs: ["edge"], scopes: ["cves:read"], created: "Sep 30", lastUsed: "Oct 3", expires: "Dec 29", status: "suspended", unavailable: ["edge"] },
@@ -76553,6 +77534,8 @@ function CfatReveal({ issued, rotatedFrom, onDone }) {
   const [saved, setSaved] = React.useState(false);
   const [copied, copy] = useCopy();
   const masked = `cfat_v1_${issued.id}_${"•".repeat(28)}`;
+  const rest = issued.aud === "api";
+  const endpoint = rest ? CFAT_REST_URL : CFAT_MCP_URL;
   return (
     <>
       <div className="modal-head">
@@ -76562,7 +77545,7 @@ function CfatReveal({ issued, rotatedFrom, onDone }) {
       <div className="modal-body">
         <div className="sd-callout sd-callout-warn">
           <Icon name="warn" size={13} aria-hidden="true" />
-          <div><b>This is the only time the secret will be displayed.</b> Store it in your agent's secret store now. Crystal Forge keeps only a hash and cannot show it again.
+          <div><b>This is the only time the secret will be displayed.</b> Store it in your {rest ? "integration's" : "agent's"} secret store now. Crystal Forge keeps only a hash and cannot show it again.
             {rotatedFrom && <> The previous token <span className="mono">cfat_v1_{rotatedFrom}…</span> was revoked; agents using it stop working until updated.</>}
           </div>
         </div>
@@ -76576,25 +77559,25 @@ function CfatReveal({ issued, rotatedFrom, onDone }) {
           {shown && <div className="help">Shown on screen. Mind anyone who can see your display.</div>}
         </div>
         <div className="field">
-          <label htmlFor="cfat-url">MCP endpoint</label>
+          <label htmlFor="cfat-url">{rest ? "REST API base URL" : "MCP endpoint"}</label>
           <div style={{ display: "flex", gap: 6 }}>
-            <input id="cfat-url" className="input focus-ring mono" readOnly value={CFAT_MCP_URL} style={{ fontSize: 11.5, flex: 1, minWidth: 0 }} />
-            <button className="btn btn-ghost focus-ring xs" onClick={() => copy("url", CFAT_MCP_URL)}><Icon name="file" size={11} aria-hidden="true" /> Copy</button>
+            <input id="cfat-url" className="input focus-ring mono" readOnly value={endpoint} style={{ fontSize: 11.5, flex: 1, minWidth: 0 }} />
+            <button className="btn btn-ghost focus-ring xs" onClick={() => copy("url", endpoint)}><Icon name="file" size={11} aria-hidden="true" /> Copy</button>
           </div>
         </div>
         <div className="field">
-          <label>Client configuration (generic)</label>
-          <pre className="mono" style={{ margin: 0, padding: "10px 12px", background: "var(--cf-subtle-bg)", borderRadius: 8, fontSize: 11, lineHeight: 1.5, whiteSpace: "pre-wrap", wordBreak: "break-all" }}>{`export CF_MCP_TOKEN="<paste token>"   # from your secret store
+          <label>{rest ? "Client configuration" : "Client configuration (generic)"}</label>
+          <pre className="mono" style={{ margin: 0, padding: "10px 12px", background: "var(--cf-subtle-bg)", borderRadius: 8, fontSize: 11, lineHeight: 1.5, whiteSpace: "pre-wrap", wordBreak: "break-all" }}>{rest ? CFAT_REST_CURL : `export CF_MCP_TOKEN="<paste token>"   # from your secret store
 URL:    ${CFAT_MCP_URL}
 Header: Authorization: Bearer $CF_MCP_TOKEN`}</pre>
-          <div className="help">Any MCP client that supports a static HTTP bearer header. Never put the token in a URL.</div>
+          <div className="help">{rest ? "Send only the Authorization header — no cookies." : "Any MCP client that supports a static HTTP bearer header. Never put the token in a URL."}</div>
         </div>
         <div aria-live="polite" style={{ fontSize: 11, color: "var(--cf-emerald)", minHeight: 14 }}>
-          {copied === "token" && "Token copied to clipboard."}{copied === "url" && "Endpoint copied to clipboard."}
+          {copied === "token" && "Token copied to clipboard."}{copied === "url" && (rest ? "Base URL copied to clipboard." : "Endpoint copied to clipboard.")}
         </div>
         <label style={{ display: "flex", alignItems: "center", gap: 8, fontSize: 12, cursor: "pointer" }}>
           <input type="checkbox" checked={saved} onChange={e => setSaved(e.target.checked)} style={{ accentColor: "var(--cf-brand-purple)", width: 15, height: 15 }} />
-          I have saved the token in my agent's secret store.
+          I have saved the token in my {rest ? "integration's" : "agent's"} secret store.
         </label>
       </div>
       <div className="modal-foot">
@@ -76616,7 +77599,7 @@ function CfatSection({ n, title, children }) {
 const CfatErr = ({ id, msg }) => msg ? <div id={id} role="alert" style={{ fontSize: 11, color: "#f87171" }}>{msg}</div> : null;
 
 function CfatCreateModal({ persona, role, existingNames, onClose, onCreated }) {
-  const [form, setForm] = React.useState({ name: "", days: 30, envs: [], scopes: [...CFAT_READ] });
+  const [form, setForm] = React.useState({ name: "", aud: "mcp", days: 30, envs: [], scopes: [...CFAT_READ] });
   const [errors, setErrors] = React.useState({});
   const [pending, setPending] = React.useState(false);
   const [issued, setIssued] = React.useState(null);
@@ -76630,6 +77613,8 @@ function CfatCreateModal({ persona, role, existingNames, onClose, onCreated }) {
     if (s.gate === "soon") return { ok: false, why: "Not supported yet" };
     return { ok: true };
   };
+  const scopeList = form.aud === "api" ? CFAT_REST_SCOPES : CFAT_SCOPES;
+  const setAud = (a) => setForm(p => ({ ...p, aud: a, scopes: a === "api" ? [...CFAT_REST_DEFAULT] : [...CFAT_READ] }));
   const hasWrite = form.scopes.some(s => !s.endsWith(":read"));
   const prodWrite = hasWrite && form.envs.includes("production");
 
@@ -76647,7 +77632,7 @@ function CfatCreateModal({ persona, role, existingNames, onClose, onCreated }) {
     setPending(true);
     setTimeout(() => {
       const s = cfatSecret();
-      const t = { id: s.id, name: n, envs: form.envs, scopes: form.scopes, created: "Nov 16", lastUsed: "never", expires: cfatExpiry(form.days), status: form.days <= 7 ? "expiring" : "active" };
+      const t = { id: s.id, name: n, aud: form.aud, envs: form.envs, scopes: form.scopes, created: "Nov 16", lastUsed: "never", expires: cfatExpiry(form.days), status: form.days <= 7 ? "expiring" : "active" };
       setPending(false); setIssued({ ...t, token: s.token }); onCreated(t);
     }, 700);
   };
@@ -76672,8 +77657,8 @@ function CfatCreateModal({ persona, role, existingNames, onClose, onCreated }) {
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(200px,1fr))", gap: 14 }}>
             <div className="field" style={{ marginTop: 0 }}>
               <label htmlFor="cfat-aud">Use with *</label>
-              <select id="cfat-aud" className="input focus-ring" value="mcp" disabled style={{ fontSize: 12 }}><option value="mcp">MCP server</option></select>
-              <div className="help">Only MCP in v1. CLI tokens come later with their own scopes.</div>
+              <select id="cfat-aud" className="input focus-ring" value={form.aud} onChange={e => setAud(e.target.value)} style={{ fontSize: 12 }}><option value="mcp">{CFAT_AUD.mcp.label}</option><option value="api">{CFAT_AUD.api.label}</option></select>
+              <div className="help">{CFAT_AUD[form.aud].help}</div>
             </div>
             <div className="field" style={{ marginTop: 0 }}>
               <label id="cfat-exp-l">Expiration *</label>
@@ -76710,7 +77695,7 @@ function CfatCreateModal({ persona, role, existingNames, onClose, onCreated }) {
 
         <Section n="3" title="Capabilities">
           <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit,minmax(230px,1fr))", gap: 8 }}>
-            {CFAT_SCOPES.map(s => {
+            {scopeList.map(s => {
               const st = scopeState(s);
               const on = form.scopes.includes(s.key);
               return (
@@ -76769,7 +77754,7 @@ function CfatDetails({ t, persona, onClose, onRevoke, onRotate }) {
         <div className="modal-head" style={{ display: "flex", alignItems: "flex-start", gap: 10 }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <h2 id="cfat-det-title">{t.name}</h2>
-            <p className="mono">cfat_v1_{t.id}… · MCP</p>
+            <p className="mono">cfat_v1_{t.id}… · {CFAT_AUD[cfatAud(t)].type}</p>
           </div>
           <button className="btn btn-icon focus-ring" onClick={onClose} aria-label="Close details"><Icon name="x" size={14} /></button>
         </div>
@@ -76780,7 +77765,7 @@ function CfatDetails({ t, persona, onClose, onRevoke, onRotate }) {
           )}
           <dl className="kv-grid">
             <dt>Owner</dt><dd>{persona.who} (you)</dd>
-            <dt>Audience</dt><dd className="mono">mcp</dd>
+            <dt>Audience</dt><dd className="mono">{CFAT_AUD[cfatAud(t)].detail}</dd>
             <dt>Created</dt><dd>{t.created}</dd>
             <dt>Last used</dt><dd>{t.lastUsed}</dd>
             <dt>Expires</dt><dd>{t.expires}</dd>
@@ -76899,6 +77884,7 @@ function AccessTokensCard() {
           <h3 style={{ fontSize: 13, fontWeight: 600, margin: "0 0 4px", display: "flex", alignItems: "center", gap: 8 }}>
             <Icon name="key" size={13} aria-hidden="true" /> Access tokens
             <span className="chip chip-info" style={{ fontSize: 9 }}>MCP</span>
+            <span className="chip chip-info" style={{ fontSize: 9 }}>REST API</span>
           </h3>
           <div style={{ fontSize: 12, color: "var(--cf-text-secondary)", lineHeight: 1.5 }}>
             Connect a coding agent to your CVE and POA&M work.{role !== "viewer" ? " No administrator approval needed for allowed scopes." : " Viewer tokens are read-only."} Tokens never exceed your role or assigned environments.
@@ -76951,7 +77937,7 @@ function AccessTokensCard() {
                 {shown.map(t => (
                   <tr key={t.id} style={{ cursor: "default", opacity: cfatIsLive(t) ? 1 : 0.7 }}>
                     <td><div style={{ fontWeight: 600 }}>{t.name}</div><div className="mono" style={{ fontSize: 10, color: "var(--cf-text-muted)" }}>cfat_v1_{t.id}…</div></td>
-                    <td><span className="chip chip-unknown" style={{ fontSize: 10 }}>MCP</span></td>
+                    <td><span className="chip chip-unknown" style={{ fontSize: 10 }}>{CFAT_AUD[cfatAud(t)].type}</span></td>
                     <td><CfatEnvChips envs={t.envs} unavailable={t.unavailable} /></td>
                     <td style={{ fontSize: 12 }} title={t.scopes.join(", ")}>{cfatScopeSummary(t.scopes)}</td>
                     <td style={{ fontSize: 12 }}>{t.created}</td>
@@ -76975,7 +77961,7 @@ function AccessTokensCard() {
               <div key={t.id} style={{ padding: 12, borderRadius: 10, background: "var(--cf-subtle-bg)", display: "flex", flexDirection: "column", gap: 6, fontSize: 12 }}>
                 <div style={{ display: "flex", justifyContent: "space-between", gap: 8, alignItems: "center" }}><b>{t.name}</b><CfatStatus status={t.status} /></div>
                 <div><CfatEnvChips envs={t.envs} unavailable={t.unavailable} /></div>
-                <div style={{ color: "var(--cf-text-muted)", fontSize: 11 }}>MCP · {cfatScopeSummary(t.scopes)} · used {t.lastUsed} · expires {t.expires}</div>
+                <div style={{ color: "var(--cf-text-muted)", fontSize: 11 }}>{CFAT_AUD[cfatAud(t)].type} · {cfatScopeSummary(t.scopes)} · used {t.lastUsed} · expires {t.expires}</div>
                 <div style={{ display: "flex", gap: 6 }}>
                   <button className="btn btn-ghost focus-ring xs" onClick={() => setDetail(t)}>Details</button>
                   {cfatIsLive(t) && <button className="btn btn-ghost focus-ring xs" onClick={() => setConfirm({ kind: "rotate", t })}>Rotate</button>}
@@ -77002,7 +77988,7 @@ function AccessTokensCard() {
 Object.assign(window, { AccessTokensCard });
 
 </script>
-  <!-- resource-051 -->
+  <!-- resource-052 -->
 <script type="text/babel">
 // Profile view — user info + preferences (theme, density, layout, notifications)
 
@@ -77153,7 +78139,7 @@ function ProfileView({ prefs }) {
 Object.assign(window, { ProfileView });
 
 </script>
-  <!-- resource-052 -->
+  <!-- resource-053 -->
 <script type="text/babel">
 // Builders view — fleet of build workers
 
@@ -77732,7 +78718,7 @@ function DeleteBuilderConfirm({ builder, onCancel, onConfirm }) {
 Object.assign(window, { BuildersView });
 
 </script>
-  <!-- resource-053 -->
+  <!-- resource-054 -->
 <script type="text/babel">
 // Policy editor — one editor for every policy, whatever its origin.
 //
@@ -78369,7 +79355,7 @@ function PEEvidence({ form, set, addEvidence }) {
 Object.assign(window, { PolicyEditor, PEBasics, PEEnforcement, PECompliance, PEEvidence, NixOptionRule, PackageListRule, enforcementPhrase });
 
 </script>
-  <!-- resource-054 -->
+  <!-- resource-055 -->
 <script type="text/babel">
 // Policies view — deployment policies + rule builder
 
@@ -80029,7 +81015,7 @@ function DeletePolicyConfirm({ policy, onCancel, onConfirm }) {
 Object.assign(window, { PoliciesView, PolicyDrawer, RuleEditor, policyToExternal, externalToPolicy, slugify, downloadFile, exportPolicies, parsePolicyFile, ruleDescription, ImportPoliciesModal, RevisionPickerModal, EvidenceEditor, AdminGroupingsModal, InlineMappingEditor, PolicyRow, BulkDeletePoliciesConfirm });
 
 </script>
-  <!-- resource-055 -->
+  <!-- resource-056 -->
 <script type="text/babel">
 // Crystal Forge Coach — SECURITY WORKFLOWS track.
 // Educational walkthroughs only. Progress recorded here is presentation state
@@ -80433,7 +81419,7 @@ window.COACH_DEMO_STATES = COACH_DEMO_STATES;
 window.SETUP_ALL = SETUP_ALL;
 
 </script>
-  <!-- resource-056 -->
+  <!-- resource-057 -->
 <script type="text/babel">
 // Crystal Forge Coach — two tracks in one surface.
 //   SETUP               "Is Crystal Forge configured?"   Nine steps. Admin-only. Completion is
@@ -80937,7 +81923,7 @@ function CoachBubble({ coach, topView }) {
 window.CoachBubble = CoachBubble;
 
 </script>
-  <!-- resource-057 -->
+  <!-- resource-058 -->
 <script type="text/babel">
 // Deploy gate panel + Approvals + Canary progress — used in System Detail → Deploy tab
 
@@ -81325,7 +82311,7 @@ function CanaryProgress({ canaryState }) {
 Object.assign(window, { DeployGatePanel, ApprovalsWorkspace, CanaryProgress, GateStatusChip, evaluateGate, GATE_STATUS });
 
 </script>
-  <!-- resource-058 -->
+  <!-- resource-059 -->
 <script type="text/babel">
 // Import a DISA STIG (XCCDF .xml) → generate a compliance bundle + its policies
 
@@ -82148,7 +83134,7 @@ function ImportStigModal({ onClose, onComplete }) {
 Object.assign(window, { ImportStigModal });
 
 </script>
-  <!-- resource-059 -->
+  <!-- resource-060 -->
 <script type="text/babel">
 // POA&M views — Plan of Action and Milestones.
 //
@@ -83062,7 +84048,7 @@ Object.assign(window, {
 });
 
 </script>
-  <!-- resource-060 -->
+  <!-- resource-061 -->
 <script type="text/babel">
 // POA&M register — shared pieces: the unified index over remediation plans and risk
 // acceptances, the scope bar that replaces the old side navigator, the rows table, groups,
@@ -83620,7 +84606,7 @@ Object.assign(window, { ExportMenuButton, rrDownload, rrUuid, rrOscalToXml, rrIn
 
 
 </script>
-  <!-- resource-061 -->
+  <!-- resource-062 -->
 <script type="text/babel">
 // POA&M — one register for remediation plans and risk acceptances.
 // They answer the same question about a deficiency (what are we doing about it, and by when?)
@@ -83869,7 +84855,7 @@ function PoamsView({ focus, onClearFocus, onOpenSystem }) {
 Object.assign(window, { PoamsView });
 
 </script>
-  <!-- resource-062 -->
+  <!-- resource-063 -->
 <script type="text/babel">
 // Bundle editor — sectioned shell matching the policy editor (pe-*), with
 // rule-based control inclusion so a 100+ control bundle stays authorable:
@@ -84307,7 +85293,7 @@ function BEControlDetail({ p }) {
 Object.assign(window, { BundleEditor, BEBasics, BEControls, BEControlRow, BEControlDetail, BESevChip, resolveBundleControls, bundleControlHay, beSev });
 
 </script>
-  <!-- resource-063 -->
+  <!-- resource-064 -->
 <script type="text/babel">
 // Compliance evidence package — scope-first export for an audit or authorization package.
 //
@@ -85103,7 +86089,7 @@ function AtoPackageModal({ initialEnv, initialSysIds, onClose }) {
 Object.assign(window, { AtoPackageModal, atoCollect, atoBuildArtifacts, ATO_FORMATS });
 
 </script>
-  <!-- resource-064 -->
+  <!-- resource-065 -->
 <script type="text/babel">
 // Compliance view — bundle catalog + per-system control evidence + export
 
@@ -86650,7 +87636,7 @@ function ImportBundleModal({ onClose, onComplete }) {
 Object.assign(window, { ImportBundleModal });
 
 </script>
-  <!-- resource-065 -->
+  <!-- resource-066 -->
 <script type="text/babel">
 /* Flake explorer panes — the flake's outputs AT ONE REVISION.
    Rendered inside FlakeTray as sibling tabs to the commit history. Every pane
@@ -87121,7 +88107,7 @@ function FlakeInputsPane({ flake, out, commit, onPickCommit }) {
 Object.assign(window, { FxRevBar, FlakePipelinePane, PlCell, ageDaysOf, FlakeSystemsPane, FlakeModulesPane, FlakeInputsPane });
 
 </script>
-  <!-- resource-066 -->
+  <!-- resource-067 -->
 <script type="text/babel">
 // Flakes view — registry table/cards + side-tray commit explorer
 
@@ -88178,7 +89164,7 @@ function HttpsCredPicker({ form, set }) {
 Object.assign(window, { FlakesView, FlakeTray });
 
 </script>
-  <!-- resource-067 -->
+  <!-- resource-068 -->
 <script type="text/babel">
 // Main Systems view + Tweaks panel
 
@@ -88668,7 +89654,7 @@ function App() {
           {topView === "cves" && <CvesView focus={cveFocus} onClearFocus={() => setCveFocus(null)} onOpenSystem={(s)=>{ setTopView("systems"); openDetail(s); }}/>}
           {topView === "dashboard" && <DashboardView onNavigate={(r, focus) => { setTopView(r); setDetailSystem(null); if (focus && r === "evals") setEvalFocus(focus); if (focus && r === "builds") setBuildFocus(focus); }}/>}
           {topView === "admin" && <AdminView onNavigate={(r) => { setTopView(r); setDetailSystem(null); }} coach={coach} classif={classif} onClassif={setClassif}/>}
-          {topView === "scanning" && <ScanningView onNavigate={(r, focus) => { setTopView(r); setDetailSystem(null); if (focus) { if (r === "builds") setBuildFocus(focus); else if (r === "evals") setEvalFocus(focus); else if (r === "cves") setCveFocus(focus); } }}/>}
+          {topView === "scanning" && <ScanningView coach={coach} onNavigate={(r, focus) => { setTopView(r); setDetailSystem(null); if (focus) { if (r === "builds") setBuildFocus(focus); else if (r === "evals") setEvalFocus(focus); else if (r === "cves") setCveFocus(focus); } }}/>}
           {topView === "profile" && <ProfileView prefs={{ theme, onTheme: sw.theme, density, onDensity: sw.density, defaultView, onDefaultView: sw.defaultView, sidebarMode, onSidebarMode: sw.sidebarMode }}/>}
           {topView === "systems" && (
           detailSystem ?
@@ -88741,4 +89727,4 @@ root.render(<App />);
 </script>
 
 
-</body></html>
+<script data-packed-step="">window.__packedStep('parsed', false); if (document.currentScript) document.currentScript.remove();</script><script data-packed-step="">window.__packedStep('deferred', true); if (document.currentScript) document.currentScript.remove();</script></body></html>

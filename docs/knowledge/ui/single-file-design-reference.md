@@ -48,6 +48,32 @@ same export produces identical bytes. Already-normalized standalone HTML is
 accepted idempotently. Unsupported nested pages, resource shapes and unresolved
 local scripts fail rather than silently dropping content.
 
+Exports since 2026-12-23 also carry `__bundler/ext_resources`, which names
+packed files (`packed-file:<relative path>`). The importer handles them as
+follows:
+
+- A named JavaScript file is inlined through its script `src`, as before.
+- A named image (PNG, JPEG, SVG, WebP or GIF) is written next to the output
+  at its relative path, for example
+  `docs/design/CrystalForge/components/cf-logo.png`. The template's packed-page
+  shim leaves relative references unchanged in the imported file, so the
+  browser loads the image from that path. The importer prints each written
+  asset. Commit a changed asset together with the HTML.
+- Unsafe paths (absolute, `..`, empty segments, backslashes), duplicate or
+  unresolved names, and unnamed non-JavaScript resources fail.
+
+These exports also embed React, ReactDOM and Babel instead of loading them from
+unpkg, and the embedded React builds do not match the `integrity` hashes in
+their script tags. The canonical file keeps these libraries as CDN references.
+The importer therefore maps an embedded script back to a CDN tag when its
+`integrity` value equals a CDN script tag in a reference file. By default the
+reference is the existing output file; set another with `--cdn-reference`.
+The importer prints each restored CDN URL (`cdn: ...`). Any other embedded
+script with `integrity` must match its declared hash before it is inlined;
+otherwise the import fails. If the import fails with
+`Script integrity does not match`, the export changed a library: compare the
+embedded bytes with the published file before you change the reference.
+
 Review the generated JavaScript as untrusted source before opening it. Never use
 real credentials in a design mockup. The importer is not a security sandbox.
 
