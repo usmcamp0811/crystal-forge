@@ -4,10 +4,10 @@ title: 'M5 slice 2: POA&M GET routes and Profile audience choice for api tokens'
 status: In Progress
 assignee: []
 created_date: '2026-12-22T16:14:56Z'
-updated_date: '2026-12-23T13:58:32Z'
+updated_date: '2026-12-23T14:27:53Z'
 field_updated_at:
   status: '2026-12-23T05:07:11.779Z'
-  content: '2026-12-23T13:58:32.595Z'
+  content: '2026-12-23T14:27:53.179Z'
 labels:
   - security
   - agent-access
@@ -58,4 +58,6 @@ Database tests for POA&M session vs bearer parity, including the full-or-not-fou
 LOCK: opencode-claude-opus-5-5 on vm-agent in /home/mcamp/code/crystal-forge/TASK-534.10.2-api-token-poam-reads-profile (branch TASK-534.10.2-api-token-poam-reads-profile, stacked on TASK-534.10.1-api-token-rest-reads at bcb36493; MR targets that branch until !363 merges)
 
 Owner decision 2026-12-23: split. Slice 2 ships GET /poams/:id (existing restricted_detail) and the audience-aware Profile UI. /poams list and /poams/export move to TASK-534.10.3 (restricted register projection).
+
+Approved design source (owner, 2026-12-23): Claude export saved at /home/mcamp/code/crystal-forge/crystal-forge.html, sha256 399d8c0629919adee4fab0908936bd4f1d707fe5ca7d449e786cfd1cf13a9212, components/AccessTokens.jsx (audience labels CFAT_AUD, REST defaults cves:read/poams:read/systems:read, REST reveal: 'REST API base URL', CFAT_REST_CURL, 'Send only the Authorization header — no cookies.', integration's/agent's wording, type chip 'REST API', detail 'REST API (api)'). The repository importer rejects this export (named __bundler/ext_resources); tracked separately, so docs/design/CrystalForge/crystal-forge.html is not updated in this slice.
 <!-- SECTION:NOTES:END -->
