@@ -167,7 +167,7 @@ and the `api` catalog in `api_scopes`.
 
 | Scope | Label | Role | Released | Preselected | Audiences |
 | --- | --- | --- | --- | --- | --- |
-| `cves:read` | Read CVEs and systems | Viewer | Yes | Yes | `mcp`, `api` |
+| `cves:read` | Read CVEs and systems (`mcp`); Read CVEs (`api`, which reads systems with `systems:read`; `scope_label`) | Viewer | Yes | Yes | `mcp`, `api` |
 | `poams:read` | Read POA&Ms | Viewer | Yes | Yes | `mcp`, `api` |
 | `systems:read` | Read systems | Viewer | Yes (TASK-534.10.1) | Yes | `api` |
 | `provenance:read` | Read authorized provenance | Viewer | Yes | Yes | `mcp` |

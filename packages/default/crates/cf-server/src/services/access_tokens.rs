@@ -378,6 +378,19 @@ fn scope_spec_for(audience: &str, scope: &str) -> Option<&'static ScopeSpec> {
 }
 
 /// Lists the scopes of one audience with their availability for the owner.
+/// Returns the create-form label of a scope for `audience`.
+///
+/// MCP tools read systems with `cves:read`, so its shared label names both.
+/// An `api` token reads systems only with `systems:read`, so the REST catalog
+/// labels `cves:read` as the approved design does ("Read CVEs").
+fn scope_label(spec: &ScopeSpec, audience: &str) -> &'static str {
+    if audience == API_AUDIENCE && spec.scope == "cves:read" {
+        "Read CVEs"
+    } else {
+        spec.label
+    }
+}
+
 fn policy_scopes(
     audience: &str,
     can_operate: bool,
@@ -390,7 +403,7 @@ fn policy_scopes(
             let reason = unavailable_reason(spec, can_operate, is_admin);
             AccessTokenPolicyScopeDto {
                 scope: spec.scope.to_owned(),
-                label: spec.label.to_owned(),
+                label: scope_label(spec, audience).to_owned(),
                 available: reason.is_none(),
                 default_selected: spec.default_selected && reason.is_none(),
                 unavailable_reason: reason.map(str::to_owned),
@@ -1655,6 +1668,27 @@ mod tests {
         assert!(api_scopes.iter().all(|scope| !is_write_scope(scope)));
         assert!(scope_spec_for(MCP_AUDIENCE, "systems:read").is_none());
         assert_eq!(policy_scopes(MCP_AUDIENCE, true, true).len(), 14);
+
+        // Labels follow the approved design for each catalog: REST `cves:read`
+        // does not cover systems, MCP `cves:read` does.
+        let labels = |audience| -> Vec<(String, String)> {
+            policy_scopes(audience, false, false)
+                .into_iter()
+                .map(|scope| (scope.scope, scope.label))
+                .collect()
+        };
+        assert_eq!(
+            labels(API_AUDIENCE),
+            [
+                ("cves:read".to_string(), "Read CVEs".to_string()),
+                ("poams:read".to_string(), "Read POA&Ms".to_string()),
+                ("systems:read".to_string(), "Read systems".to_string()),
+            ]
+        );
+        assert_eq!(
+            labels(MCP_AUDIENCE)[0],
+            ("cves:read".to_string(), "Read CVEs and systems".to_string())
+        );
 
         let mut req = request();
         req.audience = Some("api".into());
