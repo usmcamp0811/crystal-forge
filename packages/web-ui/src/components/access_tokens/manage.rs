@@ -15,9 +15,10 @@ use crate::components::icon::{Icon, IconName};
 
 use super::create::RevealView;
 use super::logic::{
-    REVOKE_UNKNOWN_OUTCOME, ROTATE_UNKNOWN_OUTCOME, event_label, failure_message, format_date,
-    format_short_date, is_live, last_used_short, last_used_title, no_effective_access_text,
-    relative_expiry, unavailable_environments_text, unpermitted_scopes_text,
+    REVOKE_UNKNOWN_OUTCOME, ROTATE_UNKNOWN_OUTCOME, audience_detail, audience_label, event_label,
+    failure_message, format_date, format_short_date, is_live, last_used_short, last_used_title,
+    no_effective_access_text, relative_expiry, unavailable_environments_text,
+    unpermitted_scopes_text,
 };
 use super::{EnvChip, EnvChips, Spinner, TokenStatusChip};
 
@@ -48,7 +49,11 @@ pub(super) fn TokenDetailsDrawer(
     let (title, subtitle) = match &*detail.read() {
         Some(Ok(loaded)) => (
             loaded.token.name.clone(),
-            Some(format!("{} · MCP", loaded.token.display_hint)),
+            Some(format!(
+                "{} · {}",
+                loaded.token.display_hint,
+                audience_label(&loaded.token.audience)
+            )),
         ),
         _ => ("Token details".to_string(), None),
     };
@@ -137,7 +142,7 @@ pub(super) fn TokenDetailsDrawer(
                         dt { "Owner" }
                         dd { "{owner} (you)" }
                         dt { "Audience" }
-                        dd { class: "mono", "{token.audience}" }
+                        dd { class: "mono", "{audience_detail(&token.audience)}" }
                         dt { "Created" }
                         dd { title: "{created_title}", "{created}" }
                         dt { "Last used" }

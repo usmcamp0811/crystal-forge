@@ -614,3 +614,32 @@ with case("api-token-reads-rest-allow-list-on-the-deployed-server"):
                  {"tokens": 0, "scopes": 0, "environments": 0, "audit": 0},
                  "the api token secret is stored nowhere")
     receipt("accessTokens.rest.allowList", {"reads": 4, "rejections": 4})
+
+
+# TASK-534.10.2: the Operator creates a REST token in the Profile UI. The
+# browser uses the displayed secret for cookie-less bearer reads; SQL proves
+# that secret is the stored `api` credential, by SHA-256 only.
+with case("api-token-browser-create-selects-rest-audience-and-reveals-rest-details"):
+    before_rows, before_counts = at_rows("operator"), at_counts()
+    at_browser("rest")
+    expect_equal(receipts()["accessTokens.browser.rest.userId"], at_user_id("operator"),
+                 "browser identity is the Operator")
+    expect_equal(receipts()["accessTokens.browser.rest.bearerStatuses"],
+                 {"systems": 200, "poamDetail": 404, "management": 401},
+                 "displayed secret reads allow-listed routes only")
+    rest_browser_id = receipts()["accessTokens.browser.restCreatedId"]
+    rows = at_rows("operator")
+    known = {r["id"] for r in before_rows}
+    created_rows = [r for r in rows if r["id"] not in known]
+    expect_equal([r["id"] for r in created_rows], [rest_browser_id], "the UI created exactly one token")
+    row = created_rows[0]
+    expect_equal({k: row[k] for k in ("name", "audience", "scopes", "environments", "revoked", "never_used", "hash_hex")},
+                 {"name": at_facts["restBrowserToken"], "audience": "api",
+                  "scopes": sorted(at_facts["restScopes"]), "environments": [at_env_id],
+                  "revoked": False, "never_used": False,
+                  "hash_hex": receipts()["accessTokens.browser.rest.secretSha256"]},
+                 "browser-created api token: REST grant, used, stored hash equals the displayed secret")
+    expect_equal([r for r in rows if r["id"] != rest_browser_id], before_rows, "earlier Operator tokens are unchanged")
+    expect_equal(at_counts(), at_counts_plus(before_counts, tokens=1, scopes=3, environments=1, audit=1),
+                 "UI create added exactly one api token and one audit event")
+    receipt("accessTokens.sql.browserRest", {"audience": "api", "hashMatchesDisplayedSecretFingerprint": True})

@@ -31,6 +31,9 @@ const ENV_COLOR_FALLBACK: &str = "var(--cf-text-muted)";
 /// Header example for the reveal view. Names an environment variable, never
 /// the secret.
 pub(super) const AUTH_HEADER_EXAMPLE: &str = "Authorization: Bearer $CF_MCP_TOKEN";
+/// Help under the REST example. The server answers 401 when a request sends
+/// both a session cookie and a bearer token.
+pub(super) const REST_AUTH_HELP: &str = "Send only the Authorization header — no cookies.";
 /// Reads a user's own sign-out and revocation behavior, shown under the list.
 const FOOTER_NOTE: &str = "Tokens keep working after you sign out of the browser. They stop on revocation, expiry, account disable, or when your role or environment access is removed.";
 /// Shown when a create request may have succeeded without the browser seeing
@@ -391,9 +394,99 @@ pub(super) fn mcp_endpoint_text(mcp: Option<&AccessTokenMcpDto>) -> String {
     }
 }
 
+/// Client that a token is made for. The server calls this the audience and
+/// keeps a separate scope catalog for each one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum TokenAudience {
+    /// A coding agent over the MCP endpoint (`mcp`).
+    Mcp,
+    /// A dashboard or tool that calls the REST API with GET requests (`api`).
+    Api,
+}
+
+impl TokenAudience {
+    /// Every audience, in the order of the "Use with" select.
+    pub(super) const ALL: [TokenAudience; 2] = [TokenAudience::Mcp, TokenAudience::Api];
+
+    /// Returns the wire value of the `audience` field.
+    pub(super) fn value(self) -> &'static str {
+        match self {
+            Self::Mcp => "mcp",
+            Self::Api => "api",
+        }
+    }
+
+    /// Parses a wire or `<option>` value. Any value other than `api` reads as
+    /// [`Self::Mcp`], the v1 default, as in the approved design.
+    pub(super) fn from_value(value: &str) -> Self {
+        if value == "api" { Self::Api } else { Self::Mcp }
+    }
+
+    /// Returns the option label of the "Use with" select.
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Mcp => "AI agent (MCP)",
+            Self::Api => "Integration (REST API)",
+        }
+    }
+
+    /// Returns the help line under the "Use with" select.
+    pub(super) fn help(self) -> &'static str {
+        match self {
+            Self::Mcp => "For coding agents over the MCP endpoint.",
+            Self::Api => "For dashboards and tools that call the REST API (GET only).",
+        }
+    }
+
+    /// Returns the client named by the reveal acknowledgement checkbox.
+    pub(super) fn holder(self) -> &'static str {
+        match self {
+            Self::Mcp => "agent's",
+            Self::Api => "integration's",
+        }
+    }
+}
+
+/// Returns the scopes that the policy offers for `audience`.
+pub(super) fn audience_scopes(
+    policy: &AccessTokenPolicyDto,
+    audience: TokenAudience,
+) -> &[AccessTokenPolicyScopeDto] {
+    match audience {
+        TokenAudience::Mcp => &policy.scopes,
+        TokenAudience::Api => &policy.api_scopes,
+    }
+}
+
+/// Returns the audiences that the create form offers. A server without a REST
+/// scope catalog (before TASK-534.10.1) offers only MCP.
+pub(super) fn offered_audiences(policy: &AccessTokenPolicyDto) -> Vec<TokenAudience> {
+    TokenAudience::ALL
+        .into_iter()
+        .filter(|audience| !audience_scopes(policy, *audience).is_empty())
+        .collect()
+}
+
+/// Returns the REST example of the reveal view for the API base URL
+/// `base_url` (ending in `/api/v1`). It names an environment variable, never
+/// the secret.
+pub(super) fn rest_curl_example(base_url: &str) -> String {
+    format!("curl -H \"Authorization: Bearer $CF_API_TOKEN\" {base_url}/systems")
+}
+
 /// Returns the short type name of a token audience, for the Type chip.
+/// Unknown audiences pass through.
 pub(super) fn audience_label(audience: &str) -> &str {
-    if audience == "mcp" { "MCP" } else { audience }
+    match audience {
+        "mcp" => "MCP",
+        "api" => "REST API",
+        other => other,
+    }
+}
+
+/// Returns the Type line of the Details drawer, for example `REST API (api)`.
+pub(super) fn audience_detail(audience: &str) -> String {
+    format!("{} ({audience})", audience_label(audience))
 }
 
 /// Returns why a scope cannot be selected, or `None` for an available scope.
@@ -532,6 +625,8 @@ pub(super) fn create_disabled_reason(policy: &AccessTokenPolicyDto) -> Option<St
 pub(super) struct CreateForm {
     /// Raw token name as typed.
     pub(super) name: String,
+    /// Selected audience. It decides which scope catalog the form lists.
+    pub(super) audience: TokenAudience,
     /// Selected lifetime in days.
     pub(super) expires_in_days: u32,
     /// Selected environments. Starts empty: there is no all-environments grant.
@@ -555,8 +650,7 @@ pub(super) fn production_write_confirmation_text(
     form: &CreateForm,
     policy: &AccessTokenPolicyDto,
 ) -> String {
-    let capabilities: Vec<&str> = policy
-        .scopes
+    let capabilities: Vec<&str> = audience_scopes(policy, form.audience)
         .iter()
         .filter(|scope| !is_read_scope(&scope.scope) && form.scopes.contains(&scope.scope))
         .map(|scope| scope.label.as_str())
@@ -586,10 +680,33 @@ pub(super) fn production_write_selected(form: &CreateForm, policy: &AccessTokenP
             .any(|env| env.is_production && form.environment_ids.contains(&env.id))
 }
 
+/// Returns the scopes of `audience` that the policy marks available and
+/// default-selected.
+fn default_scopes(policy: &AccessTokenPolicyDto, audience: TokenAudience) -> Vec<String> {
+    audience_scopes(policy, audience)
+        .iter()
+        .filter(|scope| scope.available && scope.default_selected)
+        .map(|scope| scope.scope.clone())
+        .collect()
+}
+
+/// Selects another audience. The scope selection resets to the defaults of
+/// the new audience, because the two catalogs differ. Other fields stay.
+pub(super) fn select_audience(
+    form: &mut CreateForm,
+    policy: &AccessTokenPolicyDto,
+    audience: TokenAudience,
+) {
+    if form.audience != audience {
+        form.audience = audience;
+        form.scopes = default_scopes(policy, audience);
+    }
+}
+
 /// Returns the form state at dialog open.
 ///
-/// No environment is selected. A scope is selected when the policy marks it
-/// available and default-selected.
+/// The audience is MCP. No environment is selected. A scope is selected when
+/// the policy marks it available and default-selected.
 pub(super) fn initial_form(policy: &AccessTokenPolicyDto) -> CreateForm {
     let expires_in_days = if policy
         .lifetime_options_days
@@ -605,14 +722,10 @@ pub(super) fn initial_form(policy: &AccessTokenPolicyDto) -> CreateForm {
     };
     CreateForm {
         name: String::new(),
+        audience: TokenAudience::Mcp,
         expires_in_days,
         environment_ids: Vec::new(),
-        scopes: policy
-            .scopes
-            .iter()
-            .filter(|scope| scope.available && scope.default_selected)
-            .map(|scope| scope.scope.clone())
-            .collect(),
+        scopes: default_scopes(policy, TokenAudience::Mcp),
         confirm_production: false,
     }
 }
@@ -703,8 +816,7 @@ pub(super) fn validate_create(
     if form.scopes.is_empty() {
         errors.scopes = Some("Select at least one capability.".to_string());
     } else if form.scopes.iter().any(|scope| {
-        !policy
-            .scopes
+        !audience_scopes(policy, form.audience)
             .iter()
             .any(|offered| offered.available && offered.scope == *scope)
     }) {
@@ -751,7 +863,7 @@ pub(super) fn build_create_request(
 ) -> CreateAccessTokenRequest {
     CreateAccessTokenRequest {
         name: form.name.trim().to_string(),
-        audience: "mcp".to_string(),
+        audience: form.audience.value().to_string(),
         expires_in_days: form.expires_in_days,
         environment_ids: policy
             .environments
@@ -759,8 +871,7 @@ pub(super) fn build_create_request(
             .filter(|env| form.environment_ids.contains(&env.id))
             .map(|env| env.id)
             .collect(),
-        scopes: policy
-            .scopes
+        scopes: audience_scopes(policy, form.audience)
             .iter()
             .filter(|offered| form.scopes.contains(&offered.scope))
             .map(|offered| offered.scope.clone())
@@ -834,6 +945,11 @@ mod tests {
                 scope("provenance:read", true, false),
                 scope("poams:write", false, false),
             ],
+            api_scopes: vec![
+                scope("cves:read", true, true),
+                scope("poams:read", true, true),
+                scope("systems:read", true, true),
+            ],
             create_blocked: None,
             oidc_owned: false,
             entitlement_max_age_hours: None,
@@ -860,6 +976,7 @@ mod tests {
     fn valid_form() -> CreateForm {
         CreateForm {
             name: "OpenCode - Sledge".to_string(),
+            audience: TokenAudience::Mcp,
             expires_in_days: 30,
             environment_ids: vec![env_id(2)],
             scopes: vec!["cves:read".to_string()],
@@ -1294,6 +1411,7 @@ mod tests {
     fn initial_form_selects_no_environment_and_default_scopes() {
         let form = initial_form(&policy());
         assert!(form.name.is_empty());
+        assert_eq!(form.audience, TokenAudience::Mcp);
         assert_eq!(form.expires_in_days, 30);
         assert!(form.environment_ids.is_empty());
         assert_eq!(form.scopes, vec!["cves:read", "poams:read"]);
@@ -1446,6 +1564,87 @@ mod tests {
         assert!(!request.confirm_production_write);
     }
 
+    #[test]
+    fn rest_audience_uses_the_rest_catalog_and_its_defaults() {
+        let policy = policy();
+        let mut form = valid_form();
+        form.scopes = vec!["provenance:read".to_string()];
+        select_audience(&mut form, &policy, TokenAudience::Api);
+        assert_eq!(form.audience, TokenAudience::Api);
+        // The MCP selection does not carry over; REST defaults replace it.
+        assert_eq!(form.scopes, vec!["cves:read", "poams:read", "systems:read"]);
+        // Other fields stay.
+        assert_eq!(form.name, "OpenCode - Sledge");
+        assert_eq!(form.environment_ids, vec![env_id(2)]);
+        assert!(validate_create(&form, &policy, &[]).is_empty());
+
+        let request = build_create_request(&form, &policy);
+        assert_eq!(request.audience, "api");
+        assert_eq!(
+            request.scopes,
+            vec!["cves:read", "poams:read", "systems:read"]
+        );
+
+        // An MCP-only scope is not valid for a REST token, and the request
+        // never sends a scope outside the REST catalog.
+        form.scopes.push("provenance:read".to_string());
+        assert!(validate_create(&form, &policy, &[]).scopes.is_some());
+        assert!(
+            !build_create_request(&form, &policy)
+                .scopes
+                .contains(&"provenance:read".to_string())
+        );
+
+        // Selecting the same audience again keeps the current selection;
+        // switching back restores the MCP defaults.
+        form.scopes = vec!["cves:read".to_string()];
+        select_audience(&mut form, &policy, TokenAudience::Api);
+        assert_eq!(form.scopes, vec!["cves:read"]);
+        select_audience(&mut form, &policy, TokenAudience::Mcp);
+        assert_eq!(form.scopes, vec!["cves:read", "poams:read"]);
+    }
+
+    #[test]
+    fn audiences_are_offered_only_with_a_scope_catalog() {
+        let mut policy = policy();
+        assert_eq!(
+            offered_audiences(&policy),
+            vec![TokenAudience::Mcp, TokenAudience::Api]
+        );
+        // A server before TASK-534.10.1 sends no `api_scopes`.
+        policy.api_scopes.clear();
+        assert_eq!(offered_audiences(&policy), vec![TokenAudience::Mcp]);
+    }
+
+    #[test]
+    fn audience_wording_matches_the_design() {
+        for audience in TokenAudience::ALL {
+            assert_eq!(TokenAudience::from_value(audience.value()), audience);
+        }
+        assert_eq!(TokenAudience::from_value("bogus"), TokenAudience::Mcp);
+        assert_eq!(TokenAudience::Mcp.label(), "AI agent (MCP)");
+        assert_eq!(TokenAudience::Api.label(), "Integration (REST API)");
+        assert_eq!(
+            TokenAudience::Api.help(),
+            "For dashboards and tools that call the REST API (GET only)."
+        );
+        assert_eq!(TokenAudience::Mcp.holder(), "agent's");
+        assert_eq!(TokenAudience::Api.holder(), "integration's");
+        assert_eq!(audience_detail("api"), "REST API (api)");
+        assert_eq!(audience_detail("mcp"), "MCP (mcp)");
+    }
+
+    #[test]
+    fn rest_example_names_the_variable_never_the_secret() {
+        let example = rest_curl_example("https://cf.example/api/v1");
+        assert_eq!(
+            example,
+            "curl -H \"Authorization: Bearer $CF_API_TOKEN\" https://cf.example/api/v1/systems"
+        );
+        assert!(!example.contains("cfat_v1_"));
+        assert!(!example.to_lowercase().contains("cookie"));
+    }
+
     /// Returns the fixture policy with `poams:write` available, as for an
     /// Operator.
     fn write_policy() -> AccessTokenPolicyDto {
@@ -1567,6 +1766,7 @@ mod tests {
     #[test]
     fn audience_and_unavailable_scope_text() {
         assert_eq!(audience_label("mcp"), "MCP");
+        assert_eq!(audience_label("api"), "REST API");
         assert_eq!(audience_label("cli"), "cli");
         let policy = policy();
         assert_eq!(scope_unavailable_text(&policy.scopes[0]), None);

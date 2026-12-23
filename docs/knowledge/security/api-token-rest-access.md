@@ -31,15 +31,13 @@ TASK-534.10.1 (slice 1 of TASK-534.10) implements the `api` audience, the
 `systems:read` scope, bearer admission and the CVE and system routes below.
 The audience is an approved amendment to milestone M5 of
 [CF-AGENT-ACCESS-001](agent-access-tokens-mcp-remediation-context.md#m5-rest-amendment-api-audience).
-Slice 2 (TASK-534.10.2) adds the POA&M routes and the audience-aware Profile >
-Access Tokens UI.
+TASK-534.10.2 (slice 2) adds `GET /poams/:id` and the audience-aware Profile >
+Access Tokens UI: the "Use with" select, the REST scope list, the REST reveal,
+and REST labels in the list and the token details. The POA&M register and its
+export (`/poams`, `/poams/export`) are TASK-534.10.3.
 
-**Release gate:** do not release slice 1 to users without slice 2. Until
-slice 2 merges, the Profile UI creates only `mcp` tokens, and it shows an
-existing `api` token with MCP labels and MCP connection instructions (token
-detail subtitle and the secret reveal after a rotation). Create and rotate
-`api` tokens only with the
-[interim procedure](#create-an-api-token-before-the-profile-ui-supports-it).
+**Release gate:** release slice 1 only together with slice 2, because a slice
+1 Web UI shows `api` tokens with MCP labels and MCP connection instructions.
 
 This concept describes implemented code. Build and database-test results for
 the exact head are recorded in the task, not here. The commit in the front
@@ -67,6 +65,7 @@ other endpoint.
 | Audience and scope catalog | `SCOPES` and `validate_shape` in `src/services/access_tokens.rs`; constants in `src/auth/authorization.rs` |
 | Database allowlist | `migrations/0349_api_access_token_audience.sql` |
 | Published contract | `packages/default/crates/cf-server/openapi/api-token-rest.json` (OpenAPI 3.1) |
+| Profile UI (audience select, REST reveal, labels) | `TokenAudience` and `audience_scopes` in `packages/web-ui/src/components/access_tokens/logic.rs`; `CreateTokenDialog` and `RevealView` in `create.rs`; the details drawer in `manage.rs` |
 | HTTP tests | `packages/default/crates/cf-server/tests/api_token_rest.rs`; library test `queries::cves::tests::authorized_system_inventory_rechecks_the_token_grant` (database-test selections) |
 
 ## Admission
@@ -211,67 +210,39 @@ catalog in `api_scopes`.
 
 401 responses carry `WWW-Authenticate: Bearer realm="crystal-forge-api"`.
 
-## Create an api token before the Profile UI supports it
+## Create an api token
 
 Prerequisites: a signed-in browser session on the Crystal Forge Web UI, a
 Viewer, Operator or Admin role, and at least one assigned active environment.
 Tokens must be enabled (`services.crystal-forge.server.accessTokens.enable`,
 default `true`). MCP does not need to be enabled.
 
-Run these steps in the browser developer console of a Crystal Forge page:
+1. Open Profile > Access Tokens and select **Create access token**.
+2. Type a token name that identifies the integration.
+3. In **Use with**, select **Integration (REST API)**. The capability list
+   changes to the three REST scopes, all selected. Clear the scopes that the
+   integration does not need.
+4. Select an expiration and the environments that the integration reads.
+5. Select **Create token**.
+6. In the reveal dialog, copy the token and store it in the integration's
+   secret store. It is shown only once. Do not paste it into tickets, chat or
+   source files. The dialog also shows the **REST API base URL** of this
+   server and a `curl` example.
+7. Tick the acknowledgement and select **Done**.
 
-1. Read the selectable environments and copy the `id` of each environment
-   that the integration needs:
+Expected result: the token is listed with the type **REST API**, and its
+details show the audience `REST API (api)`. A field message in the dialog
+reports a problem with the name, environments or scopes; a message at the top
+of the dialog reports the 20-token limit, a duplicate name or an OIDC
+eligibility block.
 
-   ```js
-   const policy = await (await fetch("/api/v1/user/access-token-policy")).json();
-   console.table(policy.environments.map(({ id, name }) => ({ id, name })));
-   ```
+The **Use with** select is disabled and offers only MCP when the server
+returns no `api_scopes` in its policy, which means that the server predates
+TASK-534.10.1. Upgrade the server.
 
-2. Create the token. Replace `<ENVIRONMENT_ID>` and the name. Keep only the
-   scopes that the integration needs. `expires_in_days` must not exceed the
-   server maximum (default 90):
-
-   ```js
-   const csrf = document.cookie.split("; ")
-     .find((c) => c.startsWith("__Host-cf-csrf="))?.split("=")[1];
-   const created = await (await fetch("/api/v1/user/access-tokens", {
-     method: "POST",
-     headers: { "content-type": "application/json", "x-csrf-token": csrf },
-     body: JSON.stringify({
-       name: "<INTEGRATION_NAME>",
-       audience: "api",
-       expires_in_days: 90,
-       environment_ids: ["<ENVIRONMENT_ID>"],
-       scopes: ["cves:read", "poams:read", "systems:read"],
-     }),
-   })).json();
-   created.token;
-   ```
-
-3. Copy the value of `created.token`. It is shown only once. Store it in the
-   integration's secret store. Do not paste it into tickets, chat or source
-   files.
-
-Expected result: `created.audience` is `"api"`, and the token appears in
-Profile > Access Tokens. A 400 response lists field problems in
-`details.fields`; a 409 response reports the 20-token limit, a duplicate name
-or an OIDC eligibility block.
-
-Revoke in Profile > Access Tokens as for any token. Until slice 2 merges, do
-not rotate an `api` token in Profile: the reveal dialog shows MCP connection
-instructions for it. Rotate it in the console instead; the replacement keeps
-the name, audience, scopes and environments, and the old token is revoked:
-
-```js
-const csrf = document.cookie.split("; ")
-  .find((c) => c.startsWith("__Host-cf-csrf="))?.split("=")[1];
-const rotated = await (await fetch("/api/v1/user/access-tokens/<TOKEN_ID>/rotate", {
-  method: "POST",
-  headers: { "x-csrf-token": csrf },
-})).json();
-rotated.token;
-```
+Rotate and revoke an `api` token in Profile > Access Tokens as for any token.
+Rotation keeps the name, audience, scopes and environments, revokes the old
+token, and shows the REST reveal for the replacement.
 
 ## Use the token
 
@@ -385,7 +356,12 @@ session and answers 403 or 401).
 - End to end: the Access integration scenario case
   `api-token-reads-rest-allow-list-on-the-deployed-server`
   (`checks/integration-access/scenarios/fragments/access-tokens.py`) creates
-  an `api` token on the deployed server and reads REST routes with it.
+  an `api` token on the deployed server and reads REST routes with it. The
+  next case, `api-token-browser-create-selects-rest-audience-and-reveals-rest-details`,
+  creates one in the Profile UI (browser phase `rest` in `access-tokens.cjs`).
+- Profile UI rules (farm): `nix build .#packages.x86_64-linux.web-ui --no-link`
+  runs the `web-ui` unit tests, including the audience tests in
+  `components::access_tokens::logic::tests`.
 - Database tests: the `api_token_rest`, `access_tokens` and
   `agent_access_migration_order` targets and the library test
   `queries::cves::tests::authorized_system_inventory_rechecks_the_token_grant`

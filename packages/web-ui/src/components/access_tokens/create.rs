@@ -8,7 +8,7 @@
 use chrono::Utc;
 use dioxus::prelude::*;
 
-use crate::api::client::create_access_token;
+use crate::api::client::{base_url, create_access_token};
 use crate::api::models::{AccessTokenMcpDto, AccessTokenPolicyDto, CreatedAccessTokenDto, Role};
 use crate::components::dialog_focus::{
     DialogFocusBoundary, DialogFocusRestore, DialogFocusSentinel, DialogInitialFocus,
@@ -17,10 +17,12 @@ use crate::components::icon::{Icon, IconName};
 
 use super::Spinner;
 use super::logic::{
-    AUTH_HEADER_EXAMPLE, CreateErrors, build_create_request, create_failure, create_intro,
-    env_dot_color, environments_help, expiry_date, format_short_date, initial_form, lifetime_label,
-    masked_token, mcp_endpoint_text, production_write_confirmation_text, production_write_selected,
-    review_note, review_summary, scope_unavailable_text, set_selected, validate_create,
+    AUTH_HEADER_EXAMPLE, CreateErrors, REST_AUTH_HELP, TokenAudience, audience_scopes,
+    build_create_request, create_failure, create_intro, env_dot_color, environments_help,
+    expiry_date, format_short_date, initial_form, lifetime_label, masked_token, mcp_endpoint_text,
+    offered_audiences, production_write_confirmation_text, production_write_selected,
+    rest_curl_example, review_note, review_summary, scope_unavailable_text, select_audience,
+    set_selected, validate_create,
 };
 
 /// DOM id of the create dialog. Focus handling addresses the dialog by id.
@@ -126,6 +128,9 @@ pub(super) fn CreateTokenDialog(
     let expiry = expiry_date(Utc::now(), values.expires_in_days);
     let production_write = production_write_selected(&values, &policy);
     let production_confirmation = production_write_confirmation_text(&values, &policy);
+    let audiences = offered_audiences(&policy);
+    let scope_list = audience_scopes(&policy, values.audience).to_vec();
+    let audience_policy = policy.clone();
 
     rsx! {
         div { class: "modal-backdrop cfat-backdrop",
@@ -203,10 +208,22 @@ pub(super) fn CreateTokenDialog(
                                         id: "cfat-audience",
                                         class: "input focus-ring",
                                         style: "font-size: 12px;",
-                                        disabled: true,
-                                        option { value: "mcp", selected: true, "MCP server" }
+                                        // A server without a REST catalog offers MCP only.
+                                        disabled: audiences.len() < 2,
+                                        onchange: move |event: FormEvent| {
+                                            let audience = TokenAudience::from_value(&event.value());
+                                            select_audience(&mut form.write(), &audience_policy, audience);
+                                        },
+                                        for audience in audiences.iter().copied() {
+                                            option {
+                                                key: "{audience.value()}",
+                                                value: audience.value(),
+                                                selected: audience == values.audience,
+                                                "{audience.label()}"
+                                            }
+                                        }
                                     }
-                                    div { class: "help", "Only MCP in v1. CLI tokens come later with their own scopes." }
+                                    div { class: "help", "{values.audience.help()}" }
                                 }
                                 div { class: "field",
                                     label { id: "cfat-expiry-label", "Expiration *" }
@@ -282,7 +299,7 @@ pub(super) fn CreateTokenDialog(
 
                         Section { n: "3", title: "Capabilities", disabled: pending(),
                             div { class: "cfat-check-grid",
-                                for scope in policy.scopes.iter().cloned() {
+                                for scope in scope_list.iter().cloned() {
                                     label {
                                         key: "{scope.scope}",
                                         class: if scope.available { "cfat-check" } else { "cfat-check cfat-check-off" },
@@ -385,9 +402,14 @@ pub(super) fn CreateTokenDialog(
 /// through Escape or a backdrop click, so a stray key press cannot lose the
 /// secret. Copy runs only on user action.
 ///
-/// `mcp` describes the endpoint line. `rotated_from` holds the display hint of
-/// the token that a rotation revoked. A response that names a replaced token
-/// without a hint still reads as a rotation.
+/// The token's audience selects the connection details. An `mcp` token shows
+/// the MCP endpoint from `mcp` and a generic client configuration. An `api`
+/// token shows the REST API base URL of this Web UI's backend and a `curl`
+/// example that sends only the Authorization header.
+///
+/// `rotated_from` holds the display hint of the token that a rotation
+/// revoked. A response that names a replaced token without a hint still reads
+/// as a rotation.
 #[component]
 pub(super) fn RevealView(
     issued: CreatedAccessTokenDto,
@@ -401,11 +423,39 @@ pub(super) fn RevealView(
     // Holds the confirmation or the failure message of the last Copy.
     let mut copy_result = use_signal(|| None::<Result<String, String>>);
 
-    let endpoint = mcp_endpoint_text(mcp.as_ref());
-    let endpoint_url = mcp.as_ref().and_then(|status| status.url.clone());
-    let config_example = format!(
-        "export CF_MCP_TOKEN=\"<paste token>\"   # from your secret store\nURL:    {endpoint}\nHeader: {AUTH_HEADER_EXAMPLE}"
-    );
+    let audience = TokenAudience::from_value(&issued.metadata.audience);
+    let rest = audience == TokenAudience::Api;
+    let holder = audience.holder();
+    let (endpoint_label, endpoint, endpoint_url, copied_text, config_example, config_help) = if rest
+    {
+        let url = base_url();
+        (
+            "REST API base URL",
+            url.clone(),
+            Some(url.clone()),
+            "Base URL copied to clipboard.",
+            rest_curl_example(&url),
+            REST_AUTH_HELP,
+        )
+    } else {
+        let endpoint = mcp_endpoint_text(mcp.as_ref());
+        let config = format!(
+            "export CF_MCP_TOKEN=\"<paste token>\"   # from your secret store\nURL:    {endpoint}\nHeader: {AUTH_HEADER_EXAMPLE}"
+        );
+        (
+            "MCP endpoint",
+            endpoint,
+            mcp.as_ref().and_then(|status| status.url.clone()),
+            "Endpoint copied to clipboard.",
+            config,
+            "Any MCP client that supports a static HTTP bearer header. Never put the token in a URL.",
+        )
+    };
+    let config_label = if rest {
+        "Client configuration"
+    } else {
+        "Client configuration (generic)"
+    };
     let token_for_copy = issued.token.clone();
     let token_text = if shown() {
         issued.token.clone()
@@ -440,7 +490,7 @@ pub(super) fn RevealView(
                 Icon { name: IconName::Warn, size: 13 }
                 div {
                     strong { "This is the only time the secret will be displayed." }
-                    " Store it in your agent's secret store now. Crystal Forge keeps only a hash and cannot show it again."
+                    " Store it in your {holder} secret store now. Crystal Forge keeps only a hash and cannot show it again."
                     if let Some(hint) = previous_hint {
                         " The previous token "
                         span { class: "mono", "{hint}" }
@@ -497,7 +547,7 @@ pub(super) fn RevealView(
                 }
             }
             div { class: "field",
-                label { r#for: "cfat-endpoint", "MCP endpoint" }
+                label { r#for: "cfat-endpoint", "{endpoint_label}" }
                 div { class: "cfat-secret-row",
                     input {
                         id: "cfat-endpoint",
@@ -510,13 +560,13 @@ pub(super) fn RevealView(
                         button {
                             class: "btn btn-ghost focus-ring xs",
                             r#type: "button",
-                            aria_label: "Copy endpoint",
+                            aria_label: if rest { "Copy base URL" } else { "Copy endpoint" },
                             onclick: move |_| {
                                 let value = url.clone();
                                 spawn(async move {
                                     let outcome = copy_text(&value)
                                         .await
-                                        .map(|_| "Endpoint copied to clipboard.".to_string());
+                                        .map(|_| copied_text.to_string());
                                     copy_result.set(Some(outcome));
                                 });
                             },
@@ -527,11 +577,9 @@ pub(super) fn RevealView(
                 }
             }
             div { class: "field",
-                label { "Client configuration (generic)" }
+                label { "{config_label}" }
                 pre { class: "mono cfat-pre", "{config_example}" }
-                div { class: "help",
-                    "Any MCP client that supports a static HTTP bearer header. Never put the token in a URL."
-                }
+                div { class: "help", "{config_help}" }
             }
             div { class: "cfat-live", role: "status", aria_live: "polite",
                 match copy_result() {
@@ -546,7 +594,7 @@ pub(super) fn RevealView(
                     checked: saved(),
                     onchange: move |event| saved.set(event.checked()),
                 }
-                "I have saved the token in my agent's secret store."
+                "I have saved the token in my {holder} secret store."
             }
         }
         div { class: "modal-foot",

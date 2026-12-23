@@ -6630,7 +6630,7 @@ pub struct AccessTokenDto {
     pub id: Uuid,
     /// Owner-chosen name, unique among the owner's non-revoked tokens.
     pub name: String,
-    /// Token audience. Only `"mcp"` exists in v1.
+    /// Token audience: `"mcp"` or `"api"` (REST).
     pub audience: String,
     /// Non-secret token prefix, for example `cfat_v1_8d12…`.
     pub display_hint: String,
@@ -6721,7 +6721,7 @@ pub struct AccessTokenPolicyDto {
     pub enabled: bool,
     /// MCP server status.
     pub mcp: AccessTokenMcpDto,
-    /// Only audience of v1.
+    /// Default audience of the create form (`mcp`).
     pub audience: String,
     /// Lifetime preselected in the create form, in days.
     pub default_lifetime_days: u32,
@@ -6733,8 +6733,12 @@ pub struct AccessTokenPolicyDto {
     pub max_active_tokens: u32,
     /// Environments the user may select.
     pub environments: Vec<AccessTokenPolicyEnvironmentDto>,
-    /// Scopes the form lists, available or not.
+    /// Scopes of the `mcp` audience, available or not.
     pub scopes: Vec<AccessTokenPolicyScopeDto>,
+    /// Scopes of the `api` (REST) audience, available or not. Empty from a
+    /// server before TASK-534.10.1; the form then offers only MCP.
+    #[serde(default)]
+    pub api_scopes: Vec<AccessTokenPolicyScopeDto>,
     /// Set when creation is blocked for this user.
     #[serde(default)]
     pub create_blocked: Option<AccessTokenCreateBlockedDto>,
@@ -6890,6 +6894,10 @@ mod access_token_dto_tests {
                  "available": false, "default_selected": false,
                  "unavailable_reason": "Requires Operator"}
             ],
+            "api_scopes": [
+                {"scope": "systems:read", "label": "Read systems",
+                 "available": true, "default_selected": true, "unavailable_reason": null}
+            ],
             "create_blocked": {"code": "entitlements_stale", "message": "Sign in again."},
             "oidc_owned": true,
             "entitlement_max_age_hours": 24
@@ -6901,6 +6909,7 @@ mod access_token_dto_tests {
         assert_eq!(policy.entitlement_max_age_hours, Some(24));
         assert!(policy.enabled && !policy.mcp.enabled && policy.mcp.url.is_none());
         assert_eq!(policy.lifetime_options_days, vec![7, 30, 90]);
+        assert_eq!(policy.api_scopes[0].scope, "systems:read");
         assert_eq!(
             policy.scopes[1].unavailable_reason.as_deref(),
             Some("Requires Operator")
@@ -6930,6 +6939,7 @@ mod access_token_dto_tests {
         assert!(!policy.oidc_owned);
         assert_eq!(policy.entitlement_max_age_hours, None);
         assert!(policy.create_blocked.is_none());
+        assert!(policy.api_scopes.is_empty());
 
         let mut value = metadata_json();
         value["environments"] =

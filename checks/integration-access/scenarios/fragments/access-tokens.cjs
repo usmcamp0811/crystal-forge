@@ -1,16 +1,20 @@
-// Owner access-token lifecycle through the production Profile UI (TASK-534.3).
+// Owner access-token lifecycle through the production Profile UI (TASK-534.3),
+// and a REST-audience token (TASK-534.10.2, phase "rest").
 // Actor: the local Operator (never Admin). Each browserSpecs entry
-// access-token-{create,rotate,revoke} maps to this file; Python selects one
+// access-token-{create,rotate,revoke,rest} maps to this file; Python selects one
 // phase by the write-once receipt accessTokens.request.<phase>, the phase emits
 // accessTokens.browser.<phase>, and SQL is checked between phases. Every phase
 // signs in independently; no cookie is imported.
 //
 // Requires facts: operator {username,password,roleWire}, accessTokens {environment,
 // otherEnvironment, operatorToken, browserToken, lifetimeDays, readScopes,
-// writeScopes, optionalReadScopes, adminOnlyScopes, unavailableScopes};
+// writeScopes, optionalReadScopes, adminOnlyScopes, unavailableScopes,
+// restScopes, restBrowserToken};
 // receipts: authorization.operator.userId; the create phase
 // needs the API-created Operator token to be the only existing row; rotate needs
 // accessTokens.browser.createdId; revoke needs accessTokens.browser.rotate.newId.
+// The rest phase runs after the Python REST allow-list case and uses the
+// revealed secret in this process only, for cookie-less bearer requests.
 //
 // Secret handling. The reveal secret is read from the real "Token" field
 // after "Show token". Only its SHA-256 hex fingerprint leaves this process, in
@@ -36,7 +40,7 @@
 
 const crypto = require("crypto");
 
-const phases = ["create", "rotate", "revoke"];
+const phases = ["create", "rotate", "revoke", "rest"];
 const SECRET_FORMAT = /^cfat_v1_[0-9a-f]{32}_[A-Za-z0-9_-]{43}$/;
 const ACKNOWLEDGEMENT = "I have saved the token in my agent's secret store.";
 const LIST_PATH = "/api/v1/user/access-tokens";
@@ -116,7 +120,7 @@ async function assertSecretAbsent(ctx, secret) {
 
 // Drives the one-time reveal view (create or rotate). Returns after the
 // acknowledgement is ticked and Done is enabled, with the field masked again.
-async function reveal(ctx, phase, title) {
+async function reveal(ctx, phase, title, acknowledgement = ACKNOWLEDGEMENT) {
   const { page, expect } = ctx;
   const dialog = page.getByRole("dialog", { name: title });
   await expect(dialog).toBeVisible();
@@ -139,7 +143,7 @@ async function reveal(ctx, phase, title) {
 
   // Done stays disabled until the acknowledgement is ticked.
   await expect(done).toBeDisabled();
-  await dialog.getByRole("checkbox", { name: ACKNOWLEDGEMENT, exact: true }).check();
+  await dialog.getByRole("checkbox", { name: acknowledgement, exact: true }).check();
   await expect(done).toBeEnabled();
   return { dialog, done, secret };
 }
@@ -382,7 +386,103 @@ async function revokePhase(ctx) {
   ctx.emit("accessTokens.browser.revoke", true);
 }
 
-const handlers = { create: createPhase, rotate: rotatePhase, revoke: revokePhase };
+// REST `api` audience from Profile (TASK-534.10.2). Authority: the approved
+// design's CFAT_AUD, CFAT_REST_SCOPES and CfatReveal REST branch. The bearer
+// requests use Node's fetch, which sends no cookies, as the REST contract
+// requires; only status codes leave this process.
+async function restPhase(ctx) {
+  const { page, expect, facts } = ctx;
+  const t = facts.accessTokens;
+  let card;
+  let created;
+
+  await ctx.step("Operator selects the REST audience; the form lists only REST scopes", async () => {
+    await signInOperator(ctx, "rest");
+    card = await openProfile(ctx);
+    await dismissCoach(page);
+    await card.getByRole("button", { name: "Create access token", exact: true }).first().click();
+    const dialog = page.getByRole("dialog", { name: "Create access token" });
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel("Token name *", { exact: true }).fill(t.restBrowserToken);
+    const useWith = dialog.getByLabel("Use with *", { exact: true });
+    await expect(useWith).toBeEnabled();
+    await expect(useWith).toHaveValue("mcp");
+    await expect(dialog.getByText("For coding agents over the MCP endpoint.", { exact: true })).toBeVisible();
+    await useWith.selectOption({ label: "Integration (REST API)" });
+    await expect(useWith).toHaveValue("api");
+    await expect(dialog.getByText("For dashboards and tools that call the REST API (GET only).", { exact: true }))
+      .toBeVisible();
+    // The REST catalog replaces the MCP catalog, with every REST scope preselected.
+    for (const scope of t.restScopes) {
+      await expect(dialog.getByRole("checkbox", { name: new RegExp(escapeRegExp(scope)) })).toBeChecked();
+    }
+    for (const scope of [...t.readScopes, ...t.writeScopes, ...t.optionalReadScopes, ...t.adminOnlyScopes]
+      .filter((scope) => !t.restScopes.includes(scope))) {
+      await expect(dialog.getByRole("checkbox", { name: new RegExp(escapeRegExp(scope)) })).toHaveCount(0);
+    }
+    await dialog.getByRole("checkbox", { name: t.environment, exact: true }).check();
+    await ctx.screenshot("access-token-create-modal-rest");
+
+    const [response] = await Promise.all([
+      page.waitForResponse(isCall("POST", LIST_PATH)),
+      dialog.getByRole("button", { name: "Create token", exact: true }).click(),
+    ]);
+    expect(response.status()).toBe(201);
+    await expectNoStore(response);
+    const body = await response.json();
+    expect(body.audience).toBe("api");
+    created = body.id;
+    ctx.emit("accessTokens.browser.restCreatedId", created);
+  });
+
+  await ctx.step("reveal shows the REST base URL, the curl example and the no-cookie rule", async () => {
+    const dialog = page.getByRole("dialog", { name: "Access token created" });
+    await expect(dialog).toBeVisible();
+    const baseUrl = `${new URL(ctx.url("/")).origin}/api/v1`;
+    await expect(dialog.getByLabel("REST API base URL", { exact: true })).toHaveValue(baseUrl);
+    await expect(dialog.getByLabel("MCP endpoint", { exact: true })).toHaveCount(0);
+    await expect(dialog.getByText(
+      `curl -H "Authorization: Bearer $CF_API_TOKEN" ${baseUrl}/systems`, { exact: true })).toBeVisible();
+    await expect(dialog.getByText("Send only the Authorization header — no cookies.", { exact: true }))
+      .toBeVisible();
+    await expect(dialog.getByText(/Store it in your integration's secret store now\./)).toBeVisible();
+    const view = await reveal(ctx, "rest", "Access token created",
+      "I have saved the token in my integration's secret store.");
+
+    // The displayed secret works as a REST credential without a cookie, and
+    // only on allow-listed reads. GET /poams/:id of an id that does not
+    // exist proves admission (401 would mean the route is not allow-listed);
+    // reading an existing POA&M is covered by the cf-server HTTP tests.
+    const bearer = async (method, apiPath) => (await fetch(ctx.url(apiPath), {
+      method, headers: { authorization: `Bearer ${view.secret}` },
+    })).status;
+    const statuses = {
+      systems: await bearer("GET", "/api/v1/systems"),
+      poamDetail: await bearer("GET", "/api/v1/poams/00000000-0000-4000-8000-000000000000"),
+      management: await bearer("GET", LIST_PATH),
+    };
+    expect(statuses).toEqual({ systems: 200, poamDetail: 404, management: 401 });
+    ctx.emit("accessTokens.browser.rest.bearerStatuses", statuses);
+    await finishReveal(ctx, view);
+  });
+
+  await ctx.step("list and details name the REST audience", async () => {
+    const row = named(card, t.restBrowserToken);
+    await expect(row).toHaveCount(1);
+    await expect(row.getByText("REST API", { exact: true })).toBeVisible();
+    await row.getByRole("button", { name: `Details for ${t.restBrowserToken}`, exact: true }).click();
+    const drawer = page.getByRole("dialog", { name: t.restBrowserToken, exact: true });
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByText("REST API (api)", { exact: true })).toBeVisible();
+    await ctx.screenshot("access-token-details-drawer-rest");
+    await drawer.getByRole("button", { name: "Close details", exact: true }).click();
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+
+  ctx.emit("accessTokens.browser.rest", true);
+}
+
+const handlers = { create: createPhase, rotate: rotatePhase, revoke: revokePhase, rest: restPhase };
 
 exports.run = async (ctx) => {
   const { expect, receipts } = ctx;

@@ -30,6 +30,9 @@
 #   credential is refused by the management API. A real Operator browser then
 #   creates, reveals once, rotates and revokes a token from Profile, and SQL
 #   proves the displayed secret is the stored credential by SHA-256 only.
+#   A REST (`api`) token then reads the allow-list on the deployed server, and
+#   the Operator creates a second one from Profile with the "Integration (REST
+#   API)" audience (TASK-534.10.1, TASK-534.10.2).
 #   Authority: TASK-534.3 acceptance criteria 1-4, 6 and 7. The approved design for
 #   this card is docs/design/CrystalForge/crystal-forge.html
 #   (AccessTokensCard and its dialogs). The screenshots are the images for the
@@ -232,6 +235,8 @@ in
         # TASK-534.10.1: REST `api` audience token and its read scopes.
         restToken = "cf-it-rest-api-token";
         restScopes = ["cves:read" "poams:read" "systems:read"];
+        # TASK-534.10.2: REST token created in the Profile UI.
+        restBrowserToken = "cf-it-rest-browser-token";
         lifetimeDays = 30;
         readScopes = ["cves:read" "poams:read" "provenance:read"];
         # TASK-534.5 released the write scopes for Operator and Admin owners;
@@ -359,6 +364,9 @@ in
       access-token-create = ./fragments/access-tokens.cjs;
       access-token-rotate = ./fragments/access-tokens.cjs;
       access-token-revoke = ./fragments/access-tokens.cjs;
+      # TASK-534.10.2: a REST (`api`) token created from Profile, after the
+      # REST allow-list case.
+      access-token-rest = ./fragments/access-tokens.cjs;
     };
     # TASK-534.3: 900 s was exceeded on a loaded farm run (the existing cases alone
     # took about 870 s; an unloaded run took 610 s). The access-token fragment adds
