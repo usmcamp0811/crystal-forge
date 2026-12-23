@@ -4,10 +4,10 @@ title: 'M5: read-only api audience access tokens for allow-listed REST GET route
 status: In Progress
 assignee: []
 created_date: '2026-12-22T16:13:55Z'
-updated_date: '2026-12-22T23:04:17Z'
+updated_date: '2026-12-23T03:17:24Z'
 field_updated_at:
   status: '2026-12-22T16:16:21.284Z'
-  content: '2026-12-22T23:04:17.132Z'
+  content: '2026-12-23T03:17:24.100Z'
 labels:
   - security
   - agent-access
@@ -61,11 +61,11 @@ effective scope.
 | --- | --- |
 | Token owner | Existing personal owner tokens. An org that wants a non-human owner creates a dedicated user account. Service principals stay in later M5 work. |
 | Audience | New audience `api`. `cli` stays reserved for the future CLI. One audience per token; grants stay immutable. |
-| Scopes | Reuse `cves:read` and `poams:read`. Add `systems:read`. `systems:read` is selectable only for `api` tokens. MCP tools and existing `mcp` tokens do not change. |
-| Admin owners | A token never acts as Admin. An `api` token is a scoped reader: only its granted environments (intersected with the owner's current memberships), no unassigned systems, no Admin-only routes. This matches the MCP rule. |
+| Scopes | Reuse `cves:read` and `poams:read`. Add `systems:read`. `systems:read` is selectable only for `api` tokens. MCP tools and existing `mcp` tokens do not change. A route requires every scope its representation needs; a representation with POA&M data requires `poams:read` (review of !363, 2026-12-22). |
+| Admin owners and credential | A token never acts as Admin. It reaches domain services only as `CredentialIdentity::Restricted` with its immutable grant, never as a browser session. Every read that refreshes authority intersects the grant with the owner's current active state, role or memberships, and active environments inside its transaction. No unassigned systems, no Admin-only routes. POA&M data is full or not found. This matches the MCP rule (review of !363, 2026-12-22). |
 | Lifetime | Existing policy (default 30, max 90 days, `accessTokens.maxLifetimeDays`). |
-| Limits | 4 concurrent requests per token with 429, as for MCP. Existing per-route limits (page sizes, 1,000-row exports) do not change. |
-| UI | Add a "Used by" choice (AI agent (MCP) / Integration (REST API)) to the existing Profile → Access Tokens create dialog. The scope list and the reveal screen follow the choice. |
+| Limits | A process-wide bound of 32 pending token validations before authentication; 4 concurrent requests per validated token with 429, as for MCP; a 30-second request deadline (503). Existing per-route limits (page sizes, 1,000-row exports) do not change. |
+| UI and release | Slice 2 adds a "Used by" choice (AI agent (MCP) / Integration (REST API)) to the existing Profile → Access Tokens create dialog. The scope list and the reveal screen follow the choice. |
 | Contract | Hand-written OpenAPI 3.1 file for the allow-listed routes only, in the docs tree. No code-generation dependency. |
 | Delivery | Stacked slices, one child task and Draft MR each. |
 
@@ -77,12 +77,18 @@ a bearer token.
 | Route | Scope | Slice |
 | --- | --- | --- |
 | `/systems`, `/systems/:id` | `systems:read` | 1 |
-| `/systems/:id/cves`, `/systems/:id/cve-inventory`, `/systems/:id/cve-inventory-page` | `cves:read` | 1 |
+| `/systems/:id/cves`, `/systems/:id/cve-inventory`, `/systems/:id/cve-inventory-page` | `cves:read` and `poams:read` | 1 |
 | `/cves`, `/cves/grouped`, `/cves/stats`, `/cves/packages` | `cves:read` | 1 |
 | `/cves/inventory/pairs`, `/cves/inventory/groups`, `/cves/inventory/members` | `cves:read` | 1 |
 | `/cves/export` | `cves:read` | 1 |
-| `/cves/:cve_id`, `/cves/:cve_id/systems`, `/cves/:cve_id/fleet` | `cves:read` | 1 |
+| `/cves/:cve_id`, `/cves/:cve_id/systems` | `cves:read` | 1 |
 | `/poams`, `/poams/:id`, `/poams/export` | `poams:read` | 2 |
+
+`/cves/:cve_id/fleet` is excluded: its service accepts only browser sessions and has no restricted projection of POA&M dispositions and assignees.
+
+## Session parity and its exception
+
+Every allow-listed response equals the session response of a non-Admin user that holds exactly the token's effective environments, with one exception: when a POA&M linked to a system's CVE rows (active or historical) has a subject outside the token's effective environments, the per-system CVE routes return 404 for the token, while such a session receives the system with that POA&M omitted.
 
 ## Non-goals
 
