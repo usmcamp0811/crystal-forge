@@ -1,0 +1,5 @@
+lock_task_id: TASK-529
+locked_by: automated-agent
+locked_at: '2026-11-17'
+branch: TASK-529-deploy-failure-detail
+worktree: /home/mcamp/code/crystal-forge/TASK-529-deploy-failure-detail

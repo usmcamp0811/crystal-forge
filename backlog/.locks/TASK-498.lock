@@ -1,0 +1,4 @@
+lock_task_id: TASK-498
+locked_by: openai (Sol coordinator; bounded product worker)
+branch: TASK-498-publication-trust
+worktree: /home/mcamp/code/crystal-forge/TASK-498-publication-trust

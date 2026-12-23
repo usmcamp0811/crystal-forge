@@ -1,0 +1,5 @@
+lock_task_id: TASK-490.24
+locked_by: openai (early CI transition milestone)
+locked_at: '2026-10-18 15:00'
+branch: TASK-490.1-integration-foundation
+worktree: /home/mcamp/code/crystal-forge/TASK-490.1-integration-foundation

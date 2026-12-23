@@ -1,0 +1,4 @@
+lock_task_id: TASK-490.19
+locked_by: openai (Sol coordinator; independent STIG import contribution)
+branch: TASK-490.19-stig-import
+worktree: /home/mcamp/code/crystal-forge/TASK-490.19-stig-import

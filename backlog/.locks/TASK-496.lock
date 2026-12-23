@@ -1,0 +1,5 @@
+lock_task_id: TASK-496
+locked_by: openai (coordinator authorized product repair)
+branch: TASK-496-heartbeat-classification
+worktree: /home/mcamp/code/crystal-forge/TASK-496-heartbeat-classification
+awaiting_review: true

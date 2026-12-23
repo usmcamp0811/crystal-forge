@@ -1,0 +1,6 @@
+locked_by: claude-agent
+branch: TASK-506-agent-cache-read-auth
+worktree: /home/mcamp/code/crystal-forge/TASK-506-agent-cache-read-auth
+locked_at: '2026-10-25 17:04:00'
+state: awaiting_review
+mr: https://gitlab.com/crystal-forge/crystal-forge/-/merge_requests/339

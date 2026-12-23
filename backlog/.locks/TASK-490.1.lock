@@ -1,0 +1,5 @@
+lock_task_id: TASK-490.1
+locked_by: openai (awaiting review in MR !335)
+locked_at: '2026-10-17 16:15'
+branch: TASK-490.1-integration-foundation
+worktree: /home/mcamp/code/crystal-forge/TASK-490.1-integration-foundation

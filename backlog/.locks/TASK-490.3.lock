@@ -1,0 +1,5 @@
+lock_task_id: TASK-490.3
+locked_by: openai (bounded Admin form coverage)
+locked_at: '2026-10-18 19:23'
+branch: TASK-490.1-integration-foundation
+worktree: /home/mcamp/code/crystal-forge/TASK-490.1-integration-foundation

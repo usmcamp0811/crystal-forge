@@ -1,0 +1,4 @@
+lock_task_id: TASK-502
+locked_by: openai (Sol coordinator; bounded current-module credential repair)
+branch: TASK-502-private-file-permissions
+worktree: /home/mcamp/code/crystal-forge/TASK-502-private-file-permissions
