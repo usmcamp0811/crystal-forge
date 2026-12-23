@@ -7,7 +7,7 @@ description: Implement Crystal Forge Dioxus/WASM views, drawers, routes, and reu
 
 ## Before editing
 
-Follow [AGENTS.md](../../../AGENTS.md). Read the approved design revision, the affected [UI concepts](../../../docs/knowledge/ui/index.md), and the data contract. Read [UI patterns](references/ui-patterns.md) and build its design completeness inventory for every affected region. Load [`cf-integration-test`](../cf-integration-test/SKILL.md) to find the owning scenario. Then follow the [live-preview runbook](../../../docs/agents/live-preview.md): verify the worktree, preview process, and task-owned database, and send the verified URL before UI edits. If startup is blocked, report the exact blocker.
+Follow [AGENTS.md](../../../AGENTS.md). Read the approved design revision, the affected [UI concepts](../../../docs/knowledge/ui/index.md), and the data contract. Read [UI patterns](references/ui-patterns.md) and build its design completeness inventory for every affected region. Load [`cf-integration-test`](../cf-integration-test/SKILL.md) to find the owning scenario. Then follow the [live-preview runbook](../../../docs/agents/live-preview.md): verify the worktree, preview process, and task-owned database, and send the verified URL before UI edits. If you cannot run the preview yourself, use the runbook's [user-run preview procedure](../../../docs/agents/live-preview.md#preview-run-by-the-user-on-another-host) and verify ownership from the user's output. If startup is blocked, report the exact blocker.
 
 ## Procedure
 

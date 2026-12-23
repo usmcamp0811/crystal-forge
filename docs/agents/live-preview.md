@@ -128,6 +128,56 @@ Do not describe remote loopback as the user's localhost. Account for the API por
 and reload WebSocket as well as the frontend; forwarding only the frontend may
 leave browser API requests pointing at the wrong machine.
 
+### Preview run by the user on another host
+
+Use this arrangement when the agent cannot run the preview: for example, its
+machine lacks the resources to compile the frontend, or it cannot reach the
+browser host. The user starts the preview on a host that sees the task worktree
+at the same absolute path (a shared `~/code`), and the agent verifies it from
+command output. The agent keeps editing the shared worktree, and `dx serve` on
+the user's host rebuilds from it.
+
+1. Give the user the start commands from
+   [Start and retain the preview](#start-and-retain-the-preview), to run from
+   the task worktree root on that host.
+2. Ask the user to run these read-only commands on that host and return the
+   output. Replace `<UI_PID>`, `<API_PID>` and `<DB_PID>` with the PIDs that the
+   first two commands print. The `environ` filter prints no password or
+   `DATABASE_URL`.
+
+   ```bash
+   # Run on: the host that runs the preview.
+   ss -ltnp | grep -E ':(8080|3445|3042)\b'
+   ps -eo pid,args | grep -E 'dx serv[e]|cf-serve[r]|postgre[s]' | cut -c1-200
+   for p in <UI_PID> <API_PID> <DB_PID>; do echo "$p cwd=$(readlink /proc/$p/cwd)"; done
+   tr '\0' '\n' < /proc/<API_PID>/environ \
+     | grep -E '^(PROJECT_ROOT|CRYSTAL_FORGE__DATABASE__(HOST|PORT|NAME)|PGDATA)='
+   git -C "$(readlink /proc/<API_PID>/cwd)" rev-parse --abbrev-ref HEAD
+   ```
+
+3. Accept the preview only when all of these are true:
+   - The three listeners belong to the `dx`, server and `postgres` processes.
+   - The `dx` working directory is `<task worktree>/packages/web-ui`, and the
+     server working directory and `PROJECT_ROOT` are the task worktree.
+   - The `postgres` working directory is its data directory, inside the task
+     worktree (`<task worktree>/data/db`). PostgreSQL changes to its data
+     directory at startup, so this identifies the database even when its
+     command line has no `-D`.
+   - No `CRYSTAL_FORGE__DATABASE__*` override points elsewhere.
+   - The branch is the task branch.
+4. Report the listeners that are not on loopback. The current stack binds the
+   API and PostgreSQL to `0.0.0.0` and the UI to `127.0.0.1`.
+5. The agent cannot see the browser. Ask the user to confirm, after each
+   coherent change, that the affected route shows the new build. Report the
+   preview as `rebuilding` until the user confirms it. After a backend change,
+   ask the user to restart `run-ui-dev`.
+
+A secret created in the task preview, such as an access token revealed by the
+fixture-backed server, grants access only to that preview's database. It may
+appear in commands that the agent gives the user for that host. Never record
+it in tracked files, Backlog notes, commits or MRs, and never use a secret
+from any other instance.
+
 ## Keep the preview current
 
 Work in small runnable increments. Check the affected view after each coherent
