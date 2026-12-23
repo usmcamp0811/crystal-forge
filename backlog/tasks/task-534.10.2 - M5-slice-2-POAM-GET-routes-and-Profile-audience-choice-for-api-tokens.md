@@ -1,12 +1,13 @@
 ---
 id: TASK-534.10.2
 title: 'M5 slice 2: POA&M GET routes and Profile audience choice for api tokens'
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-12-22T16:14:56Z'
-updated_date: '2026-12-22T23:04:50Z'
+updated_date: '2026-12-23T05:07:11Z'
 field_updated_at:
-  content: '2026-12-22T23:04:50.170Z'
+  content: '2026-12-23T05:07:11.779Z'
+  status: '2026-12-23T05:07:11.779Z'
 labels:
   - security
   - agent-access
@@ -50,3 +51,9 @@ Database tests for POA&M session vs bearer parity, including the full-or-not-fou
 - [ ] #8 Token detail subtitle, list and rotation reveal are audience-aware: an api token never shows MCP labels or MCP connection instructions
 - [ ] #9 Release gate: slice 1 and slice 2 ship together
 <!-- AC:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+LOCK: opencode-claude-opus-5-5 on vm-agent in /home/mcamp/code/crystal-forge/TASK-534.10.2-api-token-poam-reads-profile (branch TASK-534.10.2-api-token-poam-reads-profile, stacked on TASK-534.10.1-api-token-rest-reads at bcb36493; MR targets that branch until !363 merges)
+<!-- SECTION:NOTES:END -->
