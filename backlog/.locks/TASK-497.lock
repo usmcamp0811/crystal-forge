@@ -1,4 +1,0 @@
-lock_task_id: TASK-497
-locked_by: openai (Sol coordinator; bounded product worker)
-branch: TASK-497-deployment-config
-worktree: /home/mcamp/code/crystal-forge/TASK-497-deployment-config

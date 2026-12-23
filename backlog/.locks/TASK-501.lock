@@ -1,4 +1,0 @@
-lock_task_id: TASK-501
-locked_by: openai (Sol coordinator; bounded database CI repair)
-branch: TASK-501-truthful-database-ci
-worktree: /home/mcamp/code/crystal-forge/TASK-501-truthful-database-ci
