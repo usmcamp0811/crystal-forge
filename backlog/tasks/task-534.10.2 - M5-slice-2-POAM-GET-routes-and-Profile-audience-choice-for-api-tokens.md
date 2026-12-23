@@ -4,10 +4,10 @@ title: 'M5 slice 2: POA&M GET routes and Profile audience choice for api tokens'
 status: In Progress
 assignee: []
 created_date: '2026-12-22T16:14:56Z'
-updated_date: '2026-12-23T17:32:34Z'
+updated_date: '2026-12-23T18:04:33Z'
 field_updated_at:
   status: '2026-12-23T05:07:11.779Z'
-  content: '2026-12-23T17:32:34.021Z'
+  content: '2026-12-23T18:04:33.898Z'
 labels:
   - security
   - agent-access
@@ -64,4 +64,6 @@ Approved design source (owner, 2026-12-23): Claude export saved at /home/mcamp/c
 Design: canonical docs/design/CrystalForge/crystal-forge.html imported from the owner's 2026-12-23 export on this branch (importer extended, TASK-567). Backend: /poams/:id committed; farm cf-server-core-drv at the backend change exit 0 (1654 passed, 0 failed). Preview: owner runs run-ui-dev on sledge from this worktree (shared ~/code); verification details pending.
 
 2026-12-23 implementation: 5ebd4e30 (Profile UI, Access scenario phase rest, OKF) on top of d16c2698 and 898365bf; pushed; Draft MR !364 targets TASK-534.10.1-api-token-rest-reads (retarget to dev after !363). Farm -j0: web-ui exit 0 (981 passed, 0 failed, 1 ignored; access_tokens audience tests listed in the log); okf-knowledge exit 0; integration-access evaluates; cf-server-core-drv at d16c2698 exit 0 (1654 passed). Preview on sledge verified from the task worktree (dx 22419, server 24583, postgres 24555 with data/db in the worktree). Pending: exact-head CI, design comparison, user review on the preview. LOCK unchanged.
+
+2026-12-23 manual REST check on the user-run sledge preview (backend from this worktree, fixture data; token values not recorded). Profile UI: REST select preselects cves:read, poams:read, systems:read; details show 'REST API (api)' and subtitle '... · REST API'. Token with all three scopes: /systems 200 (35 systems, cache-control no-store), /systems/:id, /cves, /cve-inventory, /cve-inventory-page 200; /poams/<unknown uuid> 404; /poams, POST /cves/export, /user/access-tokens, cookie+bearer 401 with the crystal-forge-api challenge. A token without poams:read got 403 on /poams/:id and per-system CVE routes, as specified. Gap: fixtures have no CVE findings or POA&Ms, so a 200 from /poams/:id was not observed here; covered by the api_token_rest database target in MR CI. Guidance commit ca59e684 (live-preview user-run section). Open question to the user: REST label for cves:read ('Read CVEs and systems' vs design 'Read CVEs').
 <!-- SECTION:NOTES:END -->
