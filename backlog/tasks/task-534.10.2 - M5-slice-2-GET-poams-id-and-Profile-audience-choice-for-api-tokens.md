@@ -1,13 +1,13 @@
 ---
 id: TASK-534.10.2
-title: 'M5 slice 2: POA&M GET routes and Profile audience choice for api tokens'
+title: 'M5 slice 2: GET /poams/:id and Profile audience choice for api tokens'
 status: In Progress
 assignee: []
 created_date: '2026-12-22T16:14:56Z'
-updated_date: '2026-12-23T21:04:51Z'
+updated_date: '2026-12-24T00:35:44Z'
 field_updated_at:
   status: '2026-12-23T05:07:11.779Z'
-  content: '2026-12-23T21:04:51.494Z'
+  content: '2026-12-24T00:35:44.001Z'
 labels:
   - security
   - agent-access
@@ -29,14 +29,14 @@ ordinal: 594000
 Slice 2 of TASK-534.10. Read the parent for decisions and constraints. Branch from and target the slice 1 branch until slice 1 merges.
 
 Deliver:
-- Add `/poams`, `/poams/:id`, `/poams/export` (GET, `poams:read`) to the allow-list table.
+- Add `/poams/:id` (GET, `poams:read`, served by the restricted POA&M detail) to the allow-list table. `/poams` and `/poams/export` stay outside the allow-list; TASK-534.10.3 owns their restricted projection.
 - Profile → Access Tokens create dialog: a "Used by" choice, AI agent (MCP) or Integration (REST API). The scope list follows the policy endpoint per audience. The reveal screen shows the MCP URL for mcp tokens and a curl example for api tokens. Token list and detail show the audience.
-- Extend the OpenAPI file and the OKF REST token page with the POA&M routes.
+- Extend the OpenAPI file and the OKF REST token page with `GET /poams/:id`.
 - Follow the live-preview runbook and the cf-implement-ui skill; MR images required.
 
 ## Verification plan
 
-Database tests for POA&M session vs bearer parity, including the full-or-not-found POA&M visibility rule. Access integration scenario (access.lifecycle, access-tokens fragments): create an api token in the Profile UI, reveal shows a curl example, call /poams with it. Exact-head CI results.
+Database tests for POA&M session vs bearer parity, including the full-or-not-found POA&M visibility rule. Access integration scenario (access.lifecycle, access-tokens fragments): create, rotate and revoke an api token in the Profile UI, the reveal shows a curl example for the grant, read an existing authorized POA&M (200) and get 404 for an out-of-scope or absent one. Exact-head CI results.
 <!-- SECTION:DESCRIPTION:END -->
 
 ## Acceptance Criteria
