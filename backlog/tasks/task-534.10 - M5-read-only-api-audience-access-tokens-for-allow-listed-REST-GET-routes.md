@@ -4,10 +4,10 @@ title: 'M5: read-only api audience access tokens for allow-listed REST GET route
 status: In Progress
 assignee: []
 created_date: '2026-12-22T16:13:55Z'
-updated_date: '2026-12-23T03:17:24Z'
+updated_date: '2026-12-24T00:35:29Z'
 field_updated_at:
   status: '2026-12-22T16:16:21.284Z'
-  content: '2026-12-23T03:17:24.100Z'
+  content: '2026-12-24T00:35:29.735Z'
 labels:
   - security
   - agent-access
@@ -82,7 +82,10 @@ a bearer token.
 | `/cves/inventory/pairs`, `/cves/inventory/groups`, `/cves/inventory/members` | `cves:read` | 1 |
 | `/cves/export` | `cves:read` | 1 |
 | `/cves/:cve_id`, `/cves/:cve_id/systems` | `cves:read` | 1 |
-| `/poams`, `/poams/:id`, `/poams/export` | `poams:read` | 2 |
+| `/poams/:id` | `poams:read` | 2 |
+| `/poams`, `/poams/export` | `poams:read` | 3 (TASK-534.10.3, restricted register projection) |
+
+Slices: 1 (TASK-534.10.1) audience, scope, admission, CVE and system routes; 2 (TASK-534.10.2) `GET /poams/:id` and the audience-aware Profile UI; 3 (TASK-534.10.3) the restricted POA&M register and its export. Interactive API documentation (Swagger UI) is TASK-565; generating the OpenAPI file from Rust is TASK-566.
 
 `/cves/:cve_id/fleet` is excluded: its service accepts only browser sessions and has no restricted projection of POA&M dispositions and assignees.
 
