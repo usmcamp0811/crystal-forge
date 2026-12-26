@@ -269,7 +269,7 @@ pub(super) fn card_description(role: Role) -> String {
         " No administrator approval needed for allowed scopes."
     };
     format!(
-        "Connect a coding agent to your CVE and POA&M work.{approval} Tokens never exceed your role or assigned environments."
+        "Connect a coding agent or a REST integration to your CVE and POA&M work.{approval} Tokens never exceed your role or assigned environments."
     )
 }
 
@@ -280,7 +280,9 @@ pub(super) fn create_intro(role: Role) -> String {
     } else {
         ""
     };
-    format!("Create your own credential for an agent. {approval}The secret is shown once.")
+    format!(
+        "Create your own credential for an agent or an integration. {approval}The secret is shown once."
+    )
 }
 
 /// Returns the help line of the Environments section.
@@ -307,7 +309,9 @@ pub(super) fn empty_list_text(role: Role) -> String {
     } else {
         "read and work on "
     };
-    format!("Create one to let an MCP coding agent {verb}CVEs and POA&Ms in your environments.")
+    format!(
+        "Create one to let an MCP coding agent {verb}CVEs and POA&Ms, or a REST integration read them, in your environments."
+    )
 }
 
 /// Returns the help text under the token list.
@@ -445,6 +449,56 @@ impl TokenAudience {
             Self::Api => "integration's",
         }
     }
+
+    /// Returns the kind of client that uses the token, for the rotate and
+    /// revoke texts: `agent` or `integration`.
+    pub(super) fn client(self) -> &'static str {
+        match self {
+            Self::Mcp => "agent",
+            Self::Api => "integration",
+        }
+    }
+}
+
+/// Returns the body of the revoke confirmation. The MCP text is the approved
+/// design's; a REST token has requests, not tool calls.
+pub(super) fn revoke_confirm_text(audience: TokenAudience) -> String {
+    let in_flight = match audience {
+        TokenAudience::Mcp => "A tool call",
+        TokenAudience::Api => "A request",
+    };
+    format!(
+        "This immediately blocks new requests from any {} using this token. {in_flight} already in progress may finish. Revocation cannot be undone.",
+        audience.client()
+    )
+}
+
+/// Returns the body of the rotate confirmation.
+pub(super) fn rotate_confirm_text(audience: TokenAudience) -> String {
+    let stops = match audience {
+        TokenAudience::Mcp => "The agent stops connecting",
+        TokenAudience::Api => "The integration stops working",
+    };
+    format!(
+        "A replacement token with the same grant is issued and the current token is revoked at the same moment. {stops} until you update it with the new secret."
+    )
+}
+
+/// Returns the zero-downtime hint of the rotate confirmation.
+pub(super) fn rotate_zero_downtime_text(audience: TokenAudience) -> String {
+    format!(
+        "Need zero downtime? Create a second token, update the {}, then revoke this one.",
+        audience.client()
+    )
+}
+
+/// Returns the end of the rotated-reveal sentence about the revoked token,
+/// for example `agents using it stop working until updated.`
+pub(super) fn previous_token_effect(audience: TokenAudience) -> String {
+    format!(
+        "{}s using it stop working until updated.",
+        audience.client()
+    )
 }
 
 /// Returns the scopes that the policy offers for `audience`.
@@ -468,10 +522,24 @@ pub(super) fn offered_audiences(policy: &AccessTokenPolicyDto) -> Vec<TokenAudie
 }
 
 /// Returns the REST example of the reveal view for the API base URL
-/// `base_url` (ending in `/api/v1`). It names an environment variable, never
-/// the secret.
-pub(super) fn rest_curl_example(base_url: &str) -> String {
-    format!("curl -H \"Authorization: Bearer $CF_API_TOKEN\" {base_url}/systems")
+/// `base_url` (ending in `/api/v1`) and the token's granted `scopes`.
+///
+/// The example calls a route that the grant can read: `/systems` with
+/// `systems:read` (the approved design's example), else `/cves` with
+/// `cves:read`, else `/poams/$POAM_ID` with `poams:read`. It names
+/// environment variables, never the secret.
+pub(super) fn rest_curl_example(base_url: &str, scopes: &[String]) -> String {
+    let granted = |scope: &str| scopes.iter().any(|granted| granted == scope);
+    // The server requires at least one REST scope, so the last branch is
+    // `poams:read`.
+    let path = if granted("systems:read") {
+        "/systems"
+    } else if granted("cves:read") {
+        "/cves"
+    } else {
+        "/poams/$POAM_ID"
+    };
+    format!("curl -H \"Authorization: Bearer $CF_API_TOKEN\" {base_url}{path}")
 }
 
 /// Returns the short type name of a token audience, for the Type chip.
@@ -1188,12 +1256,12 @@ mod tests {
         let viewer = card_description(Role::Viewer);
         assert_eq!(
             viewer,
-            "Connect a coding agent to your CVE and POA&M work. Viewer tokens are read-only. Tokens never exceed your role or assigned environments."
+            "Connect a coding agent or a REST integration to your CVE and POA&M work. Viewer tokens are read-only. Tokens never exceed your role or assigned environments."
         );
         for role in [Role::Operator, Role::Admin] {
             assert_eq!(
                 card_description(role),
-                "Connect a coding agent to your CVE and POA&M work. No administrator approval needed for allowed scopes. Tokens never exceed your role or assigned environments."
+                "Connect a coding agent or a REST integration to your CVE and POA&M work. No administrator approval needed for allowed scopes. Tokens never exceed your role or assigned environments."
             );
         }
     }
@@ -1202,12 +1270,12 @@ mod tests {
     fn role_dependent_dialog_copy() {
         assert_eq!(
             create_intro(Role::Operator),
-            "Create your own credential for an agent. Operator access does not require Admin approval. The secret is shown once."
+            "Create your own credential for an agent or an integration. Operator access does not require Admin approval. The secret is shown once."
         );
         for role in [Role::Viewer, Role::Admin] {
             assert_eq!(
                 create_intro(role),
-                "Create your own credential for an agent. The secret is shown once."
+                "Create your own credential for an agent or an integration. The secret is shown once."
             );
         }
         assert!(environments_help(Role::Admin).starts_with("Select explicit environments."));
@@ -1225,11 +1293,11 @@ mod tests {
         assert!(review_note(Role::Admin).contains("current Admin role"));
         assert_eq!(
             empty_list_text(Role::Viewer),
-            "Create one to let an MCP coding agent read CVEs and POA&Ms in your environments."
+            "Create one to let an MCP coding agent read CVEs and POA&Ms, or a REST integration read them, in your environments."
         );
         assert_eq!(
             empty_list_text(Role::Operator),
-            "Create one to let an MCP coding agent read and work on CVEs and POA&Ms in your environments."
+            "Create one to let an MCP coding agent read and work on CVEs and POA&Ms, or a REST integration read them, in your environments."
         );
     }
 
@@ -1636,13 +1704,73 @@ mod tests {
 
     #[test]
     fn rest_example_names_the_variable_never_the_secret() {
-        let example = rest_curl_example("https://cf.example/api/v1");
+        let base = "https://cf.example/api/v1";
+        let scopes = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let example =
+            rest_curl_example(base, &scopes(&["cves:read", "poams:read", "systems:read"]));
         assert_eq!(
             example,
             "curl -H \"Authorization: Bearer $CF_API_TOKEN\" https://cf.example/api/v1/systems"
         );
         assert!(!example.contains("cfat_v1_"));
         assert!(!example.to_lowercase().contains("cookie"));
+    }
+
+    #[test]
+    fn rest_example_calls_a_route_that_the_grant_can_read() {
+        let base = "https://cf.example/api/v1";
+        let scopes = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let path = |list: &[&str]| {
+            rest_curl_example(base, &scopes(list))
+                .rsplit(' ')
+                .next()
+                .expect("url")
+                .trim_start_matches(base)
+                .to_string()
+        };
+        assert_eq!(path(&["systems:read"]), "/systems");
+        assert_eq!(path(&["cves:read", "systems:read"]), "/systems");
+        assert_eq!(path(&["cves:read"]), "/cves");
+        assert_eq!(path(&["cves:read", "poams:read"]), "/cves");
+        assert_eq!(path(&["poams:read"]), "/poams/$POAM_ID");
+    }
+
+    #[test]
+    fn confirmation_texts_name_the_client_of_the_audience() {
+        // MCP keeps the approved design's wording.
+        assert_eq!(
+            revoke_confirm_text(TokenAudience::Mcp),
+            "This immediately blocks new requests from any agent using this token. A tool call already in progress may finish. Revocation cannot be undone."
+        );
+        assert_eq!(
+            rotate_confirm_text(TokenAudience::Mcp),
+            "A replacement token with the same grant is issued and the current token is revoked at the same moment. The agent stops connecting until you update it with the new secret."
+        );
+        assert_eq!(
+            rotate_zero_downtime_text(TokenAudience::Mcp),
+            "Need zero downtime? Create a second token, update the agent, then revoke this one."
+        );
+        assert_eq!(
+            previous_token_effect(TokenAudience::Mcp),
+            "agents using it stop working until updated."
+        );
+        // REST names integrations and requests, never agents or tool calls.
+        for text in [
+            revoke_confirm_text(TokenAudience::Api),
+            rotate_confirm_text(TokenAudience::Api),
+            rotate_zero_downtime_text(TokenAudience::Api),
+            previous_token_effect(TokenAudience::Api),
+        ] {
+            assert!(text.contains("integration"), "{text}");
+            assert!(
+                !text.contains("agent") && !text.contains("tool call"),
+                "{text}"
+            );
+        }
+        assert_eq!(
+            revoke_confirm_text(TokenAudience::Api),
+            "This immediately blocks new requests from any integration using this token. A request already in progress may finish. Revocation cannot be undone."
+        );
     }
 
     /// Returns the fixture policy with `poams:write` available, as for an

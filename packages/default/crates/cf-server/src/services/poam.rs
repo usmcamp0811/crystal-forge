@@ -2802,7 +2802,10 @@ pub async fn detail_with_history(
 /// Returns [`PoamError::Forbidden`] for a browser-session actor and for denied
 /// owner or credential authority. Returns [`PoamError::NotFound`] when the
 /// POA&M is absent or any subject is outside the effective environments; the
-/// two cases are indistinguishable. Returns a database error on load failure.
+/// two cases are indistinguishable. Returns `Conflict` with
+/// `concurrent_finding_change` when a visible POA&M gained a subject while
+/// the read waited for its locks; the caller may retry. Returns a database
+/// error on load failure.
 pub async fn restricted_detail(
     pool: &PgPool,
     actor: &PoamActor,
@@ -2812,20 +2815,18 @@ pub async fn restricted_detail(
     if actor.credential.is_browser_session() {
         return Err(PoamError::Forbidden);
     }
-    // CONCURRENCY: The current-finding refresh takes `FOR SHARE` row locks, so
-    // this transaction cannot be READ ONLY. It uses the browser detail's
-    // default isolation; visibility and load share one transaction.
+    // CONCURRENCY: The visibility decision and the whole response load run
+    // under the restricted write lock order (see the comment above
+    // `lock_restricted_scope_environments_tx`), with the POA&M row `FOR SHARE`
+    // instead of `FOR UPDATE`: grant environments, every current and recorded
+    // subject system, the owner state, then the POA&M row. A system move, an
+    // environment change and a new or retired finding link each need one of
+    // these rows exclusively, so none can commit between the decision and the
+    // last load statement. The current-finding refresh also takes `FOR SHARE`
+    // locks, so the transaction cannot be READ ONLY.
     let mut tx = pool.begin().await?;
-    // Keep the planning subject and its grant stable through the POA&M and
-    // activity reads. Take environments before the system, as progress does.
     lock_restricted_scope_environments_tx(&mut tx, actor, "poams:read").await?;
-    sqlx::query(
-        "SELECT system.id FROM poam_configuration_cve_findings planning \
-         JOIN systems system ON system.id=planning.system_id WHERE planning.poam_id=$1 FOR SHARE OF system",
-    )
-    .bind(id)
-    .execute(&mut *tx)
-    .await?;
+    let locked_subjects = lock_poam_subject_systems_tx(&mut tx, id).await?;
     let mut actor = current_reading_actor_for_scopes_tx(&mut tx, actor, &["poams:read"]).await?;
     // SECURITY: A deactivated environment grants nothing, even when the token
     // and the owner still name it. NULL `is_active` is treated as inactive.
@@ -2835,17 +2836,33 @@ pub async fn restricted_detail(
     .bind(&actor.environment_ids)
     .fetch_all(&mut *tx)
     .await?;
-    let visible: bool = sqlx::query_scalar(
-        "SELECT EXISTS(SELECT 1 FROM poams WHERE id=$1) AND poam_visible_to_environments($1,$2)",
-    )
-    .bind(id)
-    .bind(&actor.environment_ids)
-    .fetch_one(&mut *tx)
-    .await?;
+    // Every subject writer locks this row `FOR UPDATE` in its transaction:
+    // the link-table triggers `lock_poam_finding_family_parent` (migration
+    // 0259) and `protect_poam_configuration_cve_finding` (0346) on every
+    // insert, update or delete, and `link_assignment` through
+    // `lock_mutable_poam` (`poam_assignment_references` has no trigger). The
+    // subject set therefore cannot change after this point until the read
+    // commits, and an uncommitted change is never visible to it.
+    let exists = sqlx::query_scalar::<_, Uuid>("SELECT id FROM poams WHERE id=$1 FOR SHARE")
+        .bind(id)
+        .fetch_optional(&mut *tx)
+        .await?
+        .is_some();
+    let visible = exists
+        && sqlx::query_scalar::<_, bool>("SELECT poam_visible_to_environments($1,$2)")
+            .bind(id)
+            .bind(&actor.environment_ids)
+            .fetch_one(&mut *tx)
+            .await?;
     if !visible {
         return Err(PoamError::NotFound);
     }
     require_restricted_poam_visibility_tx(&mut tx, &actor, &[id]).await?;
+    // SECURITY: Visibility is decided first, so a hidden POA&M is always the
+    // indistinguishable 404. A subject linked after the system locks above is
+    // inside the scope (the checks passed) but unlocked; locking it now would
+    // invert the lock order, so the read fails and the caller retries.
+    require_locked_subject_systems_tx(&mut tx, id, &locked_subjects).await?;
     let detail =
         detail_with_history_tx(&mut tx, &actor, id, &PoamDetailQuery::default(), clock).await?;
     tx.commit().await?;

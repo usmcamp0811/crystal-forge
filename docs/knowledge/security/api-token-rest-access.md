@@ -167,6 +167,20 @@ environments, otherwise the hidden-plan 404. The browser route's history
 paging parameters are not applied; the token receives the default history
 pages.
 
+The visibility decision and the whole response come from one consistent
+state. `restricted_detail` (`src/services/poam.rs`) takes the restricted
+write lock order before it decides: the grant environments, every current
+and recorded subject system, the owner state, then the POA&M row `FOR SHARE`.
+A system move, an environment deactivation and a finding-link change each
+need one of those rows exclusively, so none can commit between the decision
+and the last statement of the response. When a finding inside the token's
+environments is linked while the read waits for its locks, the read returns
+409 `concurrent_finding_change`; retry it. The HTTP tests
+`poam_detail_read_blocks_scope_changes_until_it_commits`,
+`poam_detail_observes_a_system_move_committed_during_the_lock_wait` and
+`poam_detail_and_a_concurrent_out_of_scope_link_never_mix`
+(`tests/api_token_rest.rs`) fix each interleaving with a lock holder.
+
 Response bodies and query parameters are those of the browser routes; see
 [Systems API](../api/systems-api.md) and
 [Fleet CVE Triage](../api/fleet-cve-triage-api.md). For bulk reads, use
@@ -204,6 +218,7 @@ catalog in `api_scopes`.
 | 401 | `unauthorized` | Missing, malformed, unknown, expired or revoked token; an `mcp` token; a session cookie in the same request; a route or method outside the allow-list; owner deactivated; `accessTokens.enable = false`; stale OIDC entitlements of the owner. The response does not say which. | Check the route against the allow-list, send no cookie, and check the token status. An OIDC owner signs in again to refresh entitlements. |
 | 403 | `forbidden` | The token does not hold every scope of the route. | Create a token with the scopes; grants never change. |
 | 404 | `not_found` (JSON) or text, as for the browser route | The resource does not exist or is outside the token's environments, or (per-system CVE routes) a linked POA&M has a subject outside them. | Check the token's environments and the owner's memberships. |
+| 409 | `concurrent_finding_change` | `/poams/:id` only: a finding inside the token's environments was linked to the POA&M while the read waited for its locks. | Retry the request. |
 | 422 | text | `/cves/export` selected more than 1,000 rows. | Narrow the filters or use `/cves/inventory/pairs`. |
 | 429 | `rate_limited` | Four requests of this token are already in flight. | Run requests of one token sequentially or with at most 4 in parallel. |
 | 503 | `timeout` | The request took longer than 30 seconds. | Narrow the request (filters, smaller pages) and retry. |
@@ -356,9 +371,13 @@ session and answers 403 or 401).
 - End to end: the Access integration scenario case
   `api-token-reads-rest-allow-list-on-the-deployed-server`
   (`checks/integration-access/scenarios/fragments/access-tokens.py`) creates
-  an `api` token on the deployed server and reads REST routes with it. The
-  next case, `api-token-browser-create-selects-rest-audience-and-reveals-rest-details`,
-  creates one in the Profile UI (browser phase `rest` in `access-tokens.cjs`).
+  an `api` token on the deployed server and reads REST routes with it.
+  `api-token-reads-an-existing-poam-only-inside-its-environments` reads an
+  existing POA&M (200) and gets 404 for one outside the token's environments
+  and for an absent id.
+  `api-token-browser-rest-lifecycle-create-read-rotate-revoke` creates,
+  rotates and revokes a token in the Profile UI (browser phase `rest` in
+  `access-tokens.cjs`) and checks which secret reads after each step.
 - Profile UI rules (farm): `nix build .#packages.x86_64-linux.web-ui --no-link`
   runs the `web-ui` unit tests, including the audience tests in
   `components::access_tokens::logic::tests`.

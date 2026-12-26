@@ -237,6 +237,21 @@ in
         restScopes = ["cves:read" "poams:read" "systems:read"];
         # TASK-534.10.2: REST token created in the Profile UI.
         restBrowserToken = "cf-it-rest-browser-token";
+        # TASK-534.10.2: prerequisite scan evidence for GET /poams/:id. One
+        # host in `environment` (readable by the REST tokens) and one in
+        # `otherEnvironment`; each carries one finding of `cve` in `package`.
+        restPoam = {
+          cve = "CVE-2099-5341";
+          package = "openssl";
+          hosts = {
+            inScope = "cf-it-rest-host-in-scope";
+            other = "cf-it-rest-host-other";
+          };
+          scanIds = {
+            inScope = "53410000-0000-4000-8000-000000000001";
+            other = "53410000-0000-4000-8000-000000000002";
+          };
+        };
         lifetimeDays = 30;
         readScopes = ["cves:read" "poams:read" "provenance:read"];
         # TASK-534.5 released the write scopes for Operator and Admin owners;

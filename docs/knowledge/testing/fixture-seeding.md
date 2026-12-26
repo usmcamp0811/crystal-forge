@@ -122,7 +122,13 @@ Most INSERTs use `ON CONFLICT … DO UPDATE`, so re-seeding updates rows in plac
 `seed_system_states` adds a new state and heartbeat row on every start.
 Steps 14 and 15 skip work that exists: a system whose fixture scan
 (`scanner_name = 'crystal-forge-fixture'`) exists is not scanned again, and a
-POA&M whose title exists is not created again.
+POA&M whose title exists is not created again. Step 15 still links every
+listed system that was never linked, so a start that failed after creating
+a POA&M but before linking all its systems is completed by the next start.
+Retired links are not restored: a finding you unlinked, or a POA&M you
+closed, stays as you left it. The database test
+`restart_completes_a_partially_seeded_poam` (`seed.rs`, run by the
+`database-tests` job) covers this.
 
 ### CVE evidence and POA&Ms
 

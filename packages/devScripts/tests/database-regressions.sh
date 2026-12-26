@@ -530,6 +530,10 @@ SQL
     cargo test --offline --package cf-server --lib \
       queries::cves::tests::authorized_system_inventory_rechecks_the_token_grant \
       -- --ignored --exact --test-threads=1
+    # TASK-534.10.2: a restart completes an interrupted fixture POA&M.
+    cargo test --offline --package cf-server --lib \
+      fixtures::seed::tests::restart_completes_a_partially_seeded_poam \
+      -- --ignored --exact --test-threads=1
     cargo test --offline --package cf-server --lib \
       queries::environments::tests::db_tests::optional_policy_sets_accept_empty_and_reject_invalid_without_changes \
       -- --ignored --exact --test-threads=1

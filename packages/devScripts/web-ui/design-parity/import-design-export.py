@@ -7,7 +7,10 @@ Embedded JavaScript resources are inlined in template order. Since the
 as `window.__resources`. A named JavaScript resource is still inlined through
 its script `src`. A named non-JavaScript resource (for example
 `components/cf-logo.png`) is returned as a file asset that `main` writes next
-to the output, at its relative path. The template's packed-page shim leaves
+to the output, at its relative path. Assets must be images in `ASSET_DIRS`
+with a suffix that matches their MIME type, so an import can never replace
+the HTML, the fixtures or another canonical file; every target is checked
+before anything is written. The template's packed-page shim leaves
 relative references unchanged when `window.__resources` is absent, so the
 browser loads such an asset from that file.
 
@@ -34,6 +37,20 @@ PACKED_FILE = "packed-file:"
 # empty segments, so an asset can only land below the output directory.
 ASSET_PATH = re.compile(r"(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)*[A-Za-z0-9_-][A-Za-z0-9._-]*\Z")
 ASSET_MIMES = {"image/png", "image/jpeg", "image/svg+xml", "image/webp", "image/gif"}
+# File name suffixes accepted for each asset MIME type. A matching image
+# suffix keeps an asset from replacing the HTML, the fixtures or other
+# canonical files next to the output.
+ASSET_SUFFIXES = {
+    "image/png": (".png",),
+    "image/jpeg": (".jpg", ".jpeg"),
+    "image/svg+xml": (".svg",),
+    "image/webp": (".webp",),
+    "image/gif": (".gif",),
+}
+# Directories below the output directory that may receive assets. Exports
+# name assets by their component path; extend this list when a new export
+# uses another directory, after checking that nothing canonical lives there.
+ASSET_DIRS = ("assets/", "components/")
 ATTRIBUTE_SRC = re.compile(r'\bsrc="([^"]+)"')
 ATTRIBUTE = re.compile(
     r'''\s+(?P<name>[^\s=/>]+)(?:\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+))?'''
@@ -173,6 +190,42 @@ def named_resources(entries, resources):
     return names
 
 
+def check_asset_path(path, mime):
+    """Reject an asset path outside `ASSET_DIRS` or with a wrong suffix."""
+    if not path.startswith(ASSET_DIRS):
+        raise ValueError(f"Asset {path} is outside the asset directories {', '.join(ASSET_DIRS)}")
+    if not path.lower().endswith(ASSET_SUFFIXES[mime]):
+        raise ValueError(f"Asset {path} does not have a {mime} file name suffix")
+
+
+def asset_targets(output, assets):
+    """Return {relative path: absolute target} after checking every target.
+
+    Runs before anything is written, so a rejected export changes no file.
+    Each target must resolve (symbolic links followed) to a path below the
+    output directory that is still inside `ASSET_DIRS`, must not be the output
+    file, must not be an existing directory or other non-file, and must not
+    coincide with another asset's target.
+    """
+    root = output.parent.resolve()
+    destination = output.resolve()
+    targets = {}
+    for path in sorted(assets):
+        target = (root / path).resolve()
+        if not target.is_relative_to(root):
+            raise ValueError(f"Asset path leaves the output directory: {path}")
+        if not target.relative_to(root).as_posix().startswith(ASSET_DIRS):
+            raise ValueError(f"Asset {path} resolves outside the asset directories")
+        if target == destination:
+            raise ValueError(f"Asset {path} would overwrite the output file")
+        if target.exists() and not target.is_file():
+            raise ValueError(f"Asset {path} would replace a non-file")
+        if target in targets.values():
+            raise ValueError(f"Asset {path} collides with another asset")
+        targets[path] = target
+    return targets
+
+
 def normalize_export(source, cdn_tags=None):
     """Return (deterministic HTML, {relative path: bytes}) for an export.
 
@@ -241,6 +294,7 @@ def normalize_export(source, cdn_tags=None):
                 decoded[key] = lf(raw.decode("utf-8"))
                 original[key] = raw
             else:
+                check_asset_path(names[key], resource["mime"])
                 assets[names[key]] = raw
         except (ValueError, OSError, EOFError, zlib.error) as error:
             raise ValueError(f"Invalid resource {key}: {error}") from error
@@ -311,13 +365,7 @@ def main():
         for integrity, opening in sorted(cdn_tags.items()):
             if opening in result:
                 print("cdn: " + ATTRIBUTE_SRC.search(opening)[1])
-        root = args.output.parent.resolve()
-        targets = {}
-        for path in sorted(assets):
-            target = (root / path).resolve()
-            if not target.is_relative_to(root):
-                raise ValueError(f"Asset path leaves the output directory: {path}")
-            targets[path] = target
+        targets = asset_targets(args.output, assets)
         # Write only after every path is validated, so a rejected export
         # changes nothing.
         args.output.write_bytes(result.encode("utf-8"))

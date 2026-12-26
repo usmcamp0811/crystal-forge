@@ -616,30 +616,129 @@ with case("api-token-reads-rest-allow-list-on-the-deployed-server"):
     receipt("accessTokens.rest.allowList", {"reads": 4, "rejections": 4})
 
 
-# TASK-534.10.2: the Operator creates a REST token in the Profile UI. The
-# browser uses the displayed secret for cookie-less bearer reads; SQL proves
-# that secret is the stored `api` credential, by SHA-256 only.
-with case("api-token-browser-create-selects-rest-audience-and-reveals-rest-details"):
-    before_rows, before_counts = at_rows("operator"), at_counts()
+# TASK-534.10.2: GET /poams/:id on the deployed server. Prerequisite data
+# only: each host gets current exact scan evidence (a managed system, its
+# nixos derivation, a matching running report and one sealed schema-1 scan
+# with one finding), as permitted by the integration contract. The POA&Ms,
+# the state under test, are created through the real browser route
+# `POST /api/v1/poams/cves` by the Admin session.
+
+def at_seed_scanned_host(key, environment_id):
+    """Seeds current exact CVE evidence for one fixture host; returns its observation."""
+    host = at_facts["restPoam"]["hosts"][key]
+    cve, package = at_facts["restPoam"]["cve"], at_facts["restPoam"]["package"]
+    scan_id = at_facts["restPoam"]["scanIds"][key]
+    store = "/nix/store/%s-nixos-system-%s" % ("%032x" % (int(scan_id[-12:], 16)), host)
+    package_drv = "/nix/store/%s-%s-1.0.drv" % ("%032x" % (int(scan_id[-12:], 16) + 1), package)
+    flake = "cf-it-rest-flake-" + key
+    lit = at_literal
+    _vm_write(controller, "/tmp/cf-it/rest-poam-host.sql", "\n".join([
+        "INSERT INTO flakes(name, repo_url) VALUES(%s, %s);" % (lit(flake), lit("https://example.invalid/%s.git" % flake)),
+        "INSERT INTO commits(flake_id, git_commit_hash, commit_timestamp) "
+        "SELECT id, %s, now() FROM flakes WHERE name = %s;" % (lit(("%040x" % int(scan_id[-12:], 16))), lit(flake)),
+        "INSERT INTO systems(hostname, is_active, public_key, derivation, flake_id, system_configuration_name, environment_id) "
+        "SELECT %s, true, %s, %s, id, %s, %s::uuid FROM flakes WHERE name = %s;"
+        % (lit(host), lit("cf-it-key-" + host), lit(store), lit(host), lit(environment_id), lit(flake)),
+        "INSERT INTO derivations(commit_id, derivation_type, derivation_name, derivation_path, status_id, completed_at, store_path) "
+        "SELECT c.id, 'nixos', %s, %s, 10, now(), %s FROM commits c JOIN flakes f ON f.id = c.flake_id WHERE f.name = %s;"
+        % (lit(host), lit(store + ".drv"), lit(store), lit(flake)),
+        "INSERT INTO system_states(hostname, change_reason, store_path, generation, generation_matches_current_store_path) "
+        "VALUES(%s, 'startup', %s, 1, true);" % (lit(host), lit(store)),
+        "INSERT INTO cve_scans(id, derivation_id, scanner_name, status) "
+        "SELECT %s::uuid, id, 'cf-it', 'in_progress' FROM derivations WHERE derivation_name = %s;" % (lit(scan_id), lit(host)),
+        "INSERT INTO cves(id, cvss_v3_score, description) VALUES(%s, 9.8, 'cf-it REST POA&M finding') "
+        "ON CONFLICT (id) DO NOTHING;" % lit(cve),
+        "INSERT INTO cve_scan_vulnerability_observations(scan_id, canonical_cve_id, canonical_package_name, "
+        "observed_package_name, observed_package_version, observed_derivation_path, is_whitelisted, detection_method) "
+        "VALUES(%s::uuid, %s, %s, %s, '1.0', %s, false, 'cf-it');"
+        % (lit(scan_id), lit(cve), lit(package), lit(package), lit(package_drv)),
+        "UPDATE cve_scans SET status = 'completed', completed_at = now(), evidence_schema_version = 1 "
+        "WHERE id = %s::uuid;" % lit(scan_id),
+        "",
+    ]))
+    controller.succeed("runuser -u postgres -- psql -X -q -v ON_ERROR_STOP=1 -d crystal_forge "
+                       "-1 -f - < /tmp/cf-it/rest-poam-host.sql")
+    system_id = sql_json(controller, "SELECT id::text AS id FROM systems WHERE hostname = %s" % lit(host))[0]["id"]
+    return {"system_id": system_id, "scan_id": scan_id, "occurrence_derivation_path": package_drv,
+            "canonical_cve_id": cve, "canonical_package_name": package}
+
+
+with case("api-token-reads-an-existing-poam-only-inside-its-environments"):
+    at_rest_poams = {}
+    for key, environment_id in (("inScope", at_env_id), ("other", at_other_id)):
+        observation = at_seed_scanned_host(key, environment_id)
+        status, created = http(controller, "POST", "/api/v1/poams/cves", {
+            "observation": observation,
+            "title": "cf-it REST POA&M " + key,
+            "plan": "Upgrade the package.",
+            "owner": "cf-it",
+            "risk": "high",
+            "default_milestones": False,
+        }, session=authz_admin_jar, csrf=True)
+        expect_equal(status, 201, "Admin creates the %s POA&M through the browser route" % key)
+        at_rest_poams[key] = created["id"]
+    receipt("accessTokens.rest.poamIds", at_rest_poams)
+
+    expected = {"inScope": 200, "other": 404, "unknown": 404}
+    observed = {}
+    for key, poam_id in (("inScope", at_rest_poams["inScope"]), ("other", at_rest_poams["other"]),
+                         ("unknown", "00000000-0000-4000-8000-0000000000aa")):
+        status, headers, text = at_bearer_request("GET", "/api/v1/poams/" + poam_id, rest_secret)
+        observed[key] = status
+        expect("cache-control: no-store" in headers, key + " POA&M response is not cacheable")
+        expect(rest_secret not in text, key + " response omits the secret")
+        if status == 200:
+            body = json.loads(text)
+            expect_equal(body["id"], poam_id, "the authorized read returns the requested POA&M")
+            expect_equal(body["title"], "cf-it REST POA&M inScope", "the authorized read returns its content")
+        else:
+            expect(poam_id not in text, key + " 404 does not echo the id")
+    expect_equal(observed, expected, "existing authorized 200, existing unauthorized and absent 404")
+    receipt("accessTokens.rest.poamReads", observed)
+
+
+# TASK-534.10.2: the full REST token lifecycle in the Profile UI. The browser
+# creates a REST token, reads the authorized POA&M with the displayed secret,
+# rotates it, proves only the replacement reads, then revokes the
+# replacement. SQL proves each displayed secret is the stored `api`
+# credential (SHA-256 only) and that rotation kept the grant.
+with case("api-token-browser-rest-lifecycle-create-read-rotate-revoke"):
+    before_rows, before_counts, before_events = at_rows("operator"), at_counts(), at_audit()
     at_browser("rest")
     expect_equal(receipts()["accessTokens.browser.rest.userId"], at_user_id("operator"),
                  "browser identity is the Operator")
+    allowed = {"systems": 200, "poamInScope": 200, "poamOther": 404, "management": 401}
+    denied = {"systems": 401, "poamInScope": 401, "poamOther": 401, "management": 401}
     expect_equal(receipts()["accessTokens.browser.rest.bearerStatuses"],
-                 {"systems": 200, "poamDetail": 404, "management": 401},
-                 "displayed secret reads allow-listed routes only")
-    rest_browser_id = receipts()["accessTokens.browser.restCreatedId"]
-    rows = at_rows("operator")
+                 {"created": allowed, "originalAfterRotate": denied,
+                  "replacement": allowed, "replacementAfterRevoke": denied},
+                 "each displayed secret reads only while it is the live credential")
+    original_id = receipts()["accessTokens.browser.restCreatedId"]
+    replacement_id = receipts()["accessTokens.browser.restRotatedId"]
+    rows = {r["id"]: r for r in at_rows("operator")}
     known = {r["id"] for r in before_rows}
-    created_rows = [r for r in rows if r["id"] not in known]
-    expect_equal([r["id"] for r in created_rows], [rest_browser_id], "the UI created exactly one token")
-    row = created_rows[0]
-    expect_equal({k: row[k] for k in ("name", "audience", "scopes", "environments", "revoked", "never_used", "hash_hex")},
+    expect_equal(sorted(i for i in rows if i not in known), sorted([original_id, replacement_id]),
+                 "the UI created the token and its replacement, nothing else")
+    grant = ("name", "audience", "scopes", "environments", "hash_bytes")
+    expect_equal({k: rows[original_id][k] for k in grant},
                  {"name": at_facts["restBrowserToken"], "audience": "api",
-                  "scopes": sorted(at_facts["restScopes"]), "environments": [at_env_id],
-                  "revoked": False, "never_used": False,
-                  "hash_hex": receipts()["accessTokens.browser.rest.secretSha256"]},
-                 "browser-created api token: REST grant, used, stored hash equals the displayed secret")
-    expect_equal([r for r in rows if r["id"] != rest_browser_id], before_rows, "earlier Operator tokens are unchanged")
-    expect_equal(at_counts(), at_counts_plus(before_counts, tokens=1, scopes=3, environments=1, audit=1),
-                 "UI create added exactly one api token and one audit event")
-    receipt("accessTokens.sql.browserRest", {"audience": "api", "hashMatchesDisplayedSecretFingerprint": True})
+                  "scopes": sorted(at_facts["restScopes"]), "environments": [at_env_id], "hash_bytes": 32},
+                 "browser-created api token has the REST grant")
+    expect_equal({k: rows[replacement_id][k] for k in grant}, {k: rows[original_id][k] for k in grant},
+                 "rotation kept the audience, scopes and environments")
+    for token_id, fingerprint in ((original_id, "accessTokens.browser.rest.secretSha256"),
+                                  (replacement_id, "accessTokens.browser.restRotate.secretSha256")):
+        expect_equal({k: rows[token_id][k] for k in ("revoked", "revoked_by", "never_used", "hash_hex")},
+                     {"revoked": True, "revoked_by": at_user_id("operator"), "never_used": False,
+                      "hash_hex": receipts()[fingerprint]},
+                     "used, revoked by the Operator, stored hash equals the displayed secret")
+    expect_equal([r for r in rows.values() if r["id"] in known], before_rows, "earlier Operator tokens are unchanged")
+    expect_equal(at_counts(), at_counts_plus(before_counts, tokens=2, scopes=6, environments=2, audit=3),
+                 "create, rotate and revoke: two tokens and three audit events")
+    expect_equal([(e["action"], e["target"]) for e in at_audit()[len(before_events):]],
+                 [("access_token_created", at_simple(original_id)),
+                  ("access_token_rotated", at_simple(replacement_id)),
+                  ("access_token_revoked", at_simple(replacement_id))],
+                 "lifecycle audit events")
+    receipt("accessTokens.sql.browserRest", {"audience": "api", "rotationKeptGrant": True,
+                                             "hashesMatchDisplayedSecrets": True})

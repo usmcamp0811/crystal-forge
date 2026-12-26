@@ -1402,6 +1402,11 @@ async fn get_poam_detail(
         PoamError::Forbidden => {
             ToolError::Forbidden("The token owner can no longer read POA&Ms".into())
         }
+        // `concurrent_finding_change` is retryable; the write tools report
+        // conflicts the same way (`poam_write::tool_error`).
+        PoamError::Conflict(code, message) => {
+            ToolError::InvalidArguments(format!("{code}: {message}"))
+        }
         PoamError::Database(error) => ToolError::Internal(error),
         other => ToolError::Internal(anyhow::anyhow!("POA&M detail read failed: {other:?}")),
     })?;

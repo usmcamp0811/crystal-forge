@@ -1226,7 +1226,8 @@ async fn poam_detail_is_full_or_not_found_for_restricted_tokens(pool: PgPool) {
         let path = format!("/api/v1/poams/{in_scope}");
         let reply = server.bearer(&path, &token.secret).await;
         assert_eq!(reply.status, 200, "{path}: {}", reply.text);
-        assert_eq!(reply.body["poam"]["id"], json!(in_scope));
+        // `PoamDetail` flattens its summary, so the id is top-level.
+        assert_eq!(reply.body["id"], json!(in_scope));
         assert_eq!(reply.header("cache-control"), Some("no-store"));
         for poam_id in [hidden, shared, Uuid::new_v4()] {
             let path = format!("/api/v1/poams/{poam_id}");
@@ -1301,4 +1302,254 @@ async fn poam_detail_is_full_or_not_found_for_restricted_tokens(pool: PgPool) {
         let reply = server.bearer(path, &tokens[1].secret).await;
         assert_unauthorized(&reply, &tokens[1].secret);
     }
+}
+
+// ---------------------------------------------------------------------------
+// Restricted POA&M detail under concurrent scope changes (TASK-534.10.2 P0)
+// ---------------------------------------------------------------------------
+//
+// `restricted_detail` locks grant environments, every subject system, the
+// owner state and then the POA&M row `FOR SHARE` before it decides and loads.
+// Each test fixes the interleaving with a holder transaction on the POA&M row
+// and waits on the exact lock statement, so the outcome does not depend on
+// timing.
+
+/// Bounds each race so that a locking defect fails the test instead of
+/// hanging it.
+const RACE_TIMEOUT: Duration = Duration::from_secs(30);
+/// The read's POA&M row lock; `pg_stat_activity.query` shows it while it waits.
+const READ_POAM_LOCK_SQL: &str = "SELECT id FROM poams WHERE id=$1 FOR SHARE";
+/// The subject system lock that reads and writes share.
+const SYSTEM_LOCK_SQL: &str = "SELECT id FROM systems WHERE id=ANY($1) ORDER BY id FOR SHARE";
+/// The POA&M row lock of every finding-link writer (`lock_mutable_poam`).
+const WRITE_POAM_LOCK_SQL: &str = "SELECT revision,status FROM poams WHERE id=$1 FOR UPDATE";
+
+/// Polls for up to five seconds for a backend that waits for a lock while it
+/// runs `statement`.
+async fn lock_waiter_seen(pool: &PgPool, statement: &str) -> bool {
+    for _ in 0..200 {
+        let waiting: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM pg_stat_activity \
+             WHERE datname=current_database() AND wait_event_type='Lock' AND query=$1)",
+        )
+        .bind(statement)
+        .fetch_one(pool)
+        .await
+        .expect("pg_stat_activity");
+        if waiting {
+            return true;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    false
+}
+
+/// Runs `statement` with a 300 ms lock timeout in a transaction that always
+/// rolls back, and reports whether a lock blocked it (SQLSTATE 55P03).
+async fn blocked_by_lock(pool: &PgPool, statement: &str) -> bool {
+    let mut tx = pool.begin().await.expect("begin probe");
+    sqlx::query("SET LOCAL lock_timeout = '300ms'")
+        .execute(&mut *tx)
+        .await
+        .expect("set lock_timeout");
+    let result = sqlx::query(statement).execute(&mut *tx).await;
+    tx.rollback().await.expect("roll back probe");
+    match result {
+        Ok(_) => false,
+        Err(error) => {
+            let code = error
+                .as_database_error()
+                .and_then(|database| database.code())
+                .map(|code| code.into_owned());
+            assert_eq!(
+                code.as_deref(),
+                Some("55P03"),
+                "unexpected probe error: {error}"
+            );
+            true
+        }
+    }
+}
+
+/// Takes the POA&M row `FOR UPDATE`, as a writer does at its last lock.
+async fn hold_poam(pool: &PgPool, poam_id: Uuid) -> sqlx::Transaction<'static, sqlx::Postgres> {
+    let mut holder = pool.begin().await.expect("begin holder");
+    sqlx::query("SELECT id FROM poams WHERE id=$1 FOR UPDATE")
+        .bind(poam_id)
+        .execute(&mut *holder)
+        .await
+        .expect("hold POA&M row");
+    holder
+}
+
+/// While a read waits after its authorization locks, a system move and an
+/// environment deactivation cannot commit; the read then returns the full
+/// plan as it was, and the move proceeds only afterwards.
+#[sqlx::test]
+async fn poam_detail_read_blocks_scope_changes_until_it_commits(pool: PgPool) {
+    let fleet = fleet(&pool).await;
+    let (creator, _) = user(&pool, AuthRole::Admin, &[]).await;
+    let creator = browser_admin(creator);
+    let (owner, _) = user(&pool, AuthRole::Operator, &[fleet.env_a]).await;
+    let token = issue(&pool, owner, "api", ALL_API_SCOPES, &[fleet.env_a]).await;
+    let (poam_id, _) = create_poam(&pool, &creator, &fleet.observations_a[0]).await;
+    let server = start(&pool).await;
+    let move_system = format!(
+        "UPDATE systems SET environment_id='{}' WHERE id='{}'",
+        fleet.env_b, fleet.host_a.system_id
+    );
+    let deactivate = format!(
+        "UPDATE environments SET is_active=false WHERE id='{}'",
+        fleet.env_a
+    );
+
+    let holder = hold_poam(&pool, poam_id).await;
+    let path = format!("/api/v1/poams/{poam_id}");
+    let probe = async {
+        let waited = lock_waiter_seen(&pool, READ_POAM_LOCK_SQL).await;
+        let move_blocked = blocked_by_lock(&pool, &move_system).await;
+        let deactivation_blocked = blocked_by_lock(&pool, &deactivate).await;
+        holder.rollback().await.expect("release holder");
+        (waited, move_blocked, deactivation_blocked)
+    };
+    let (reply, (waited, move_blocked, deactivation_blocked)) = tokio::time::timeout(
+        RACE_TIMEOUT,
+        futures::future::join(server.bearer(&path, &token.secret), probe),
+    )
+    .await
+    .expect("race finishes");
+
+    assert!(waited, "the read must wait for the POA&M row lock");
+    assert!(move_blocked, "a subject system move must wait for the read");
+    assert!(
+        deactivation_blocked,
+        "a grant environment deactivation must wait for the read"
+    );
+    assert_eq!(reply.status, 200, "{}", reply.text);
+    assert_eq!(reply.body["id"], json!(poam_id));
+    // The read has committed, so the move no longer waits.
+    assert!(!blocked_by_lock(&pool, &move_system).await);
+}
+
+/// A subject system move that commits while the read waits for that system's
+/// lock is observed: the plan is then outside the grant and reads as 404.
+#[sqlx::test]
+async fn poam_detail_observes_a_system_move_committed_during_the_lock_wait(pool: PgPool) {
+    let fleet = fleet(&pool).await;
+    let (creator, _) = user(&pool, AuthRole::Admin, &[]).await;
+    let creator = browser_admin(creator);
+    let (owner, _) = user(&pool, AuthRole::Operator, &[fleet.env_a]).await;
+    let token = issue(&pool, owner, "api", ALL_API_SCOPES, &[fleet.env_a]).await;
+    let (poam_id, _) = create_poam(&pool, &creator, &fleet.observations_a[0]).await;
+    let server = start(&pool).await;
+
+    let mut move_system = pool.begin().await.expect("begin move");
+    sqlx::query("UPDATE systems SET environment_id=$2 WHERE id=$1")
+        .bind(fleet.host_a.system_id)
+        .bind(fleet.env_b)
+        .execute(&mut *move_system)
+        .await
+        .expect("move system to B");
+    let path = format!("/api/v1/poams/{poam_id}");
+    let release = async {
+        let waited = lock_waiter_seen(&pool, SYSTEM_LOCK_SQL).await;
+        move_system.commit().await.expect("commit move");
+        waited
+    };
+    let (reply, waited) = tokio::time::timeout(
+        RACE_TIMEOUT,
+        futures::future::join(server.bearer(&path, &token.secret), release),
+    )
+    .await
+    .expect("race finishes");
+
+    assert!(waited, "the read must wait for the subject system lock");
+    assert_eq!(reply.status, 404, "{}", reply.text);
+    assert!(!reply.text.contains(&poam_id.to_string()));
+}
+
+/// An out-of-scope finding link that commits before the read takes the
+/// POA&M row is observed (404). One queued behind the read's share lock
+/// commits only after the read, which returns the plan without it.
+#[sqlx::test]
+async fn poam_detail_and_a_concurrent_out_of_scope_link_never_mix(pool: PgPool) {
+    let fleet = fleet(&pool).await;
+    let (creator, _) = user(&pool, AuthRole::Admin, &[]).await;
+    let creator = browser_admin(creator);
+    let (owner, _) = user(&pool, AuthRole::Operator, &[fleet.env_a]).await;
+    let token = issue(&pool, owner, "api", ALL_API_SCOPES, &[fleet.env_a]).await;
+    let server = start(&pool).await;
+    let link = |poam_id, revision, observation: &CveObservationReference| {
+        poam_service::link_cve_finding(
+            &pool,
+            &creator,
+            poam_id,
+            AddCveFindingRequest {
+                revision,
+                observation: observation.clone(),
+            },
+            &SystemClock,
+        )
+    };
+
+    // Link first: the writer queues on the row before the read does, so it
+    // commits the environment B subject before the read decides.
+    let (first, revision) = create_poam(&pool, &creator, &fleet.observations_a[0]).await;
+    let holder = hold_poam(&pool, first).await;
+    let path = format!("/api/v1/poams/{first}");
+    let read_after_link = async {
+        assert!(lock_waiter_seen(&pool, WRITE_POAM_LOCK_SQL).await);
+        server.bearer(&path, &token.secret).await
+    };
+    let release = async {
+        assert!(lock_waiter_seen(&pool, READ_POAM_LOCK_SQL).await);
+        holder.rollback().await.expect("release holder");
+    };
+    let (linked, reply, ()) = tokio::time::timeout(
+        RACE_TIMEOUT,
+        futures::future::join3(
+            link(first, revision, &fleet.observations_b[0]),
+            read_after_link,
+            release,
+        ),
+    )
+    .await
+    .expect("race finishes");
+    linked.expect("link environment B");
+    assert_eq!(reply.status, 404, "link committed first: {}", reply.text);
+
+    // Read first: the writer queues behind the read's share lock, so the read
+    // returns the plan with only its environment A subject.
+    let (second, revision) = create_poam(&pool, &creator, &fleet.observations_a[1]).await;
+    let holder = hold_poam(&pool, second).await;
+    let path = format!("/api/v1/poams/{second}");
+    let link_after_read = async {
+        assert!(lock_waiter_seen(&pool, READ_POAM_LOCK_SQL).await);
+        link(second, revision, &fleet.observations_b[1]).await
+    };
+    let release = async {
+        assert!(lock_waiter_seen(&pool, WRITE_POAM_LOCK_SQL).await);
+        holder.rollback().await.expect("release holder");
+    };
+    let (reply, linked, ()) = tokio::time::timeout(
+        RACE_TIMEOUT,
+        futures::future::join3(
+            server.bearer(&path, &token.secret),
+            link_after_read,
+            release,
+        ),
+    )
+    .await
+    .expect("race finishes");
+    assert_eq!(reply.status, 200, "read committed first: {}", reply.text);
+    let systems: Vec<&Value> = reply.body["cve_findings"]
+        .as_array()
+        .expect("cve_findings")
+        .iter()
+        .map(|finding| &finding["system_id"])
+        .collect();
+    assert_eq!(systems, [&json!(fleet.host_a.system_id)]);
+    linked.expect("link environment B after the read");
+    // The plan now spans both environments and is hidden from the token.
+    assert_eq!(server.bearer(&path, &token.secret).await.status, 404);
 }

@@ -5,6 +5,9 @@ import gzip
 import importlib.util
 import json
 from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 
 
@@ -164,6 +167,68 @@ class NormalizeTests(unittest.TestCase):
             importer.normalize_export(bundle(
                 html(''), {B: {**png, 'mime': 'text/css'}},
                 ext_resources=[{"id": "packed-file:site.css", "uuid": B}]))
+
+    def test_assets_must_be_images_inside_the_asset_directories(self):
+        png = dict(mime="image/png", compressed=False, data=base64.b64encode(b"x").decode())
+        for path in ("logo.png", "fixtures/logo.png", "crystal-forge.html",
+                     "components/crystal-forge.html", "components/logo.json",
+                     "assets/logo.svg"):
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                importer.normalize_export(bundle(
+                    html(''), {B: png},
+                    ext_resources=[{"id": f"packed-file:{path}", "uuid": B}]))
+        for path in ("components/logo.png", "assets/icons/Logo.PNG"):
+            _, assets = importer.normalize_export(bundle(
+                html(''), {B: png}, ext_resources=[{"id": f"packed-file:{path}", "uuid": B}]))
+            self.assertEqual(list(assets), [path])
+
+    def test_targets_cannot_reach_canonical_files_through_links(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            output = root / "crystal-forge.html"
+            output.write_text("canonical")
+            (root / "fixtures").mkdir()
+            # A link that turns an asset directory into the fixtures directory.
+            (root / "components").symlink_to(root / "fixtures", target_is_directory=True)
+            with self.assertRaisesRegex(ValueError, "outside the asset directories"):
+                importer.asset_targets(output, {"components/logo.png": b"x"})
+            (root / "components").unlink()
+            (root / "components").symlink_to(output)
+            with self.assertRaises(ValueError):
+                importer.asset_targets(output, {"components/logo.png": b"x"})
+            (root / "components").unlink()
+            (root / "assets" / "logo.png").mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "non-file"):
+                importer.asset_targets(output, {"assets/logo.png": b"x"})
+            self.assertEqual(
+                importer.asset_targets(output, {"components/logo.png": b"x"}),
+                {"components/logo.png": (root / "components" / "logo.png").resolve()})
+
+    def test_rejected_import_leaves_existing_files_unchanged(self):
+        png = dict(mime="image/png", compressed=False, data=base64.b64encode(b"new").decode())
+        export = bundle(html('<img src="components/logo.png">'), {B: png},
+                        ext_resources=[{"id": "packed-file:components/logo.png", "uuid": B}])
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "export.html"
+            source.write_text(export)
+            design = root / "design"
+            (design / "fixtures").mkdir(parents=True)
+            output = design / "crystal-forge.html"
+            output.write_text("canonical html")
+            fixture = design / "fixtures" / "crystal-forge.fixtures.json"
+            fixture.write_text('{"canonical": true}')
+            (design / "components").symlink_to(design / "fixtures", target_is_directory=True)
+            before = {path: path.read_bytes() for path in design.rglob("*") if path.is_file()}
+
+            result = subprocess.run(
+                [sys.executable, str(Path(importer.__file__)), str(source), str(output)],
+                capture_output=True, text=True, check=False)
+
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("Import failed", result.stderr)
+            after = {path: path.read_bytes() for path in design.rglob("*") if path.is_file()}
+            self.assertEqual(after, before)
 
     def test_unsupported_or_malformed_shapes(self):
         cases = [

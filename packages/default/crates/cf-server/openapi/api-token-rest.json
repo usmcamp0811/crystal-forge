@@ -975,6 +975,16 @@
               }
             }
           },
+          "409": {
+            "description": "`concurrent_finding_change`: a finding inside the token environments was linked to the POA&M while the read waited for its locks. Retry the request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "429": {
             "$ref": "#/components/responses/RateLimited"
           }

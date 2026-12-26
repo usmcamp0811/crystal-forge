@@ -59,6 +59,13 @@ follows:
   shim leaves relative references unchanged in the imported file, so the
   browser loads the image from that path. The importer prints each written
   asset. Commit a changed asset together with the HTML.
+- An image may only go below `assets/` or `components/` (`ASSET_DIRS` in the
+  importer) and must have a suffix that matches its MIME type. The importer
+  resolves each target, following symbolic links, before it writes anything,
+  and fails when a target would leave those directories, replace the output
+  HTML or a directory, or coincide with another asset. A failed import changes
+  no file. If a new export uses another asset directory, add it to
+  `ASSET_DIRS` after checking that no canonical file lives there.
 - Unsafe paths (absolute, `..`, empty segments, backslashes), duplicate or
   unresolved names, and unnamed non-JavaScript resources fail.
 

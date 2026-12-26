@@ -436,7 +436,11 @@ still apply after handoff.
 Full-or-not-found POA&M rule: `get_poam_detail` returns a POA&M only when every
 current context and every current or retired policy and CVE finding subject is
 in an effective environment. Otherwise the result is `not_found`. No scoped
-partial projection exists. On `list_remediation_work`, when any POA&M linked to
+partial projection exists. The decision and the returned POA&M come from one
+consistent state; a finding linked while the read waited for its locks makes
+the call fail with `invalid_arguments` `concurrent_finding_change`, and the
+agent retries (see
+[REST API access](api-token-rest-access.md#allow-list)). On `list_remediation_work`, when any POA&M linked to
 a system's page rows has a hidden subject, every row of that system reports
 `poam: null`.
 

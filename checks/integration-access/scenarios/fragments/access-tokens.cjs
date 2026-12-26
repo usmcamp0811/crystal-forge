@@ -13,8 +13,11 @@
 // receipts: authorization.operator.userId; the create phase
 // needs the API-created Operator token to be the only existing row; rotate needs
 // accessTokens.browser.createdId; revoke needs accessTokens.browser.rotate.newId.
-// The rest phase runs after the Python REST allow-list case and uses the
-// revealed secret in this process only, for cookie-less bearer requests.
+// The rest phase runs after the Python REST cases and needs receipt
+// accessTokens.rest.poamIds {inScope, other}. It creates, rotates and revokes
+// a REST token in Profile and uses each revealed secret in this process only,
+// for cookie-less bearer requests; only status codes and SHA-256 fingerprints
+// are emitted.
 //
 // Secret handling. The reveal secret is read from the real "Token" field
 // after "Show token". Only its SHA-256 hex fingerprint leaves this process, in
@@ -391,7 +394,7 @@ async function revokePhase(ctx) {
 // requests use Node's fetch, which sends no cookies, as the REST contract
 // requires; only status codes leave this process.
 async function restPhase(ctx) {
-  const { page, expect, facts } = ctx;
+  const { page, expect, facts, receipts } = ctx;
   const t = facts.accessTokens;
   let card;
   let created;
@@ -435,35 +438,48 @@ async function restPhase(ctx) {
     ctx.emit("accessTokens.browser.restCreatedId", created);
   });
 
-  await ctx.step("reveal shows the REST base URL, the curl example and the no-cookie rule", async () => {
-    const dialog = page.getByRole("dialog", { name: "Access token created" });
-    await expect(dialog).toBeVisible();
-    const baseUrl = `${new URL(ctx.url("/")).origin}/api/v1`;
+  const baseUrl = `${new URL(ctx.url("/")).origin}/api/v1`;
+  const poams = receipts["accessTokens.rest.poamIds"];
+  expect(typeof poams.inScope).toBe("string");
+  // Status codes of cookie-less bearer reads with one secret. Only the codes
+  // leave this process.
+  const reads = async (secret) => {
+    const status = async (apiPath) => (await fetch(ctx.url(apiPath), {
+      headers: { authorization: `Bearer ${secret}` },
+    })).status;
+    return {
+      systems: await status("/api/v1/systems"),
+      poamInScope: await status(`/api/v1/poams/${poams.inScope}`),
+      poamOther: await status(`/api/v1/poams/${poams.other}`),
+      management: await status(LIST_PATH),
+    };
+  };
+  const allowed = { systems: 200, poamInScope: 200, poamOther: 404, management: 401 };
+  const denied = { systems: 401, poamInScope: 401, poamOther: 401, management: 401 };
+  const ack = "I have saved the token in my integration's secret store.";
+  const expectRestReveal = async (dialog) => {
     await expect(dialog.getByLabel("REST API base URL", { exact: true })).toHaveValue(baseUrl);
     await expect(dialog.getByLabel("MCP endpoint", { exact: true })).toHaveCount(0);
+    // All three scopes are granted, so the example reads /systems.
     await expect(dialog.getByText(
       `curl -H "Authorization: Bearer $CF_API_TOKEN" ${baseUrl}/systems`, { exact: true })).toBeVisible();
     await expect(dialog.getByText("Send only the Authorization header — no cookies.", { exact: true }))
       .toBeVisible();
     await expect(dialog.getByText(/Store it in your integration's secret store now\./)).toBeVisible();
-    const view = await reveal(ctx, "rest", "Access token created",
-      "I have saved the token in my integration's secret store.");
+  };
+  const statuses = {};
+  let original;
+  let replacement;
+  let rotatedId;
 
-    // The displayed secret works as a REST credential without a cookie, and
-    // only on allow-listed reads. GET /poams/:id of an id that does not
-    // exist proves admission (401 would mean the route is not allow-listed);
-    // reading an existing POA&M is covered by the cf-server HTTP tests.
-    const bearer = async (method, apiPath) => (await fetch(ctx.url(apiPath), {
-      method, headers: { authorization: `Bearer ${view.secret}` },
-    })).status;
-    const statuses = {
-      systems: await bearer("GET", "/api/v1/systems"),
-      poamDetail: await bearer("GET", "/api/v1/poams/00000000-0000-4000-8000-000000000000"),
-      management: await bearer("GET", LIST_PATH),
-    };
-    expect(statuses).toEqual({ systems: 200, poamDetail: 404, management: 401 });
-    ctx.emit("accessTokens.browser.rest.bearerStatuses", statuses);
-    await finishReveal(ctx, view);
+  await ctx.step("reveal shows the REST details; the secret reads an authorized POA&M", async () => {
+    const dialog = page.getByRole("dialog", { name: "Access token created" });
+    await expect(dialog).toBeVisible();
+    await expectRestReveal(dialog);
+    original = await reveal(ctx, "rest", "Access token created", ack);
+    statuses.created = await reads(original.secret);
+    expect(statuses.created).toEqual(allowed);
+    await finishReveal(ctx, original);
   });
 
   await ctx.step("list and details name the REST audience", async () => {
@@ -479,6 +495,57 @@ async function restPhase(ctx) {
     await expect(page.getByRole("dialog")).toHaveCount(0);
   });
 
+  await ctx.step("rotate in Profile keeps the grant; only the replacement reads", async () => {
+    await card.getByRole("button", { name: `Rotate ${t.restBrowserToken}`, exact: true }).click();
+    const confirm = page.getByRole("dialog", { name: `Rotate "${t.restBrowserToken}"?` });
+    await expect(confirm).toBeVisible();
+    await expect(confirm.getByText(/The integration stops working until you update it/)).toBeVisible();
+    await expect(confirm.getByText(/update the integration, then revoke this one/)).toBeVisible();
+    await ctx.screenshot("access-token-rotate-confirm-rest");
+    const [response] = await Promise.all([
+      page.waitForResponse(isCall("POST", `${LIST_PATH}/${created}/rotate`)),
+      confirm.getByRole("button", { name: "Rotate token", exact: true }).click(),
+    ]);
+    expect(response.status()).toBe(201);
+    await expectNoStore(response);
+    const body = await response.json();
+    expect(body.replaced_token_id).toBe(created);
+    expect(body.audience).toBe("api");
+    rotatedId = body.id;
+    ctx.emit("accessTokens.browser.restRotatedId", rotatedId);
+
+    const dialog = page.getByRole("dialog", { name: "Access token rotated" });
+    await expect(dialog).toBeVisible();
+    await expectRestReveal(dialog);
+    await expect(dialog.getByText(/integrations using it stop working until updated/)).toBeVisible();
+    replacement = await reveal(ctx, "restRotate", "Access token rotated", ack);
+    statuses.originalAfterRotate = await reads(original.secret);
+    statuses.replacement = await reads(replacement.secret);
+    expect(statuses.originalAfterRotate).toEqual(denied);
+    expect(statuses.replacement).toEqual(allowed);
+    await finishReveal(ctx, replacement);
+  });
+
+  await ctx.step("revoke the replacement in Profile; it no longer reads", async () => {
+    await card.getByRole("button", { name: `Revoke ${t.restBrowserToken}`, exact: true }).click();
+    const confirm = page.getByRole("dialog", { name: `Revoke "${t.restBrowserToken}"?` });
+    await expect(confirm).toBeVisible();
+    await expect(confirm.getByText(/any integration using this token\. A request already in progress may finish\./))
+      .toBeVisible();
+    await ctx.screenshot("access-token-revoke-dialog-rest");
+    const [response] = await Promise.all([
+      page.waitForResponse(isCall("DELETE", `${LIST_PATH}/${rotatedId}`)),
+      confirm.getByRole("button", { name: "Revoke token", exact: true }).click(),
+    ]);
+    expect(response.status()).toBe(200);
+    await expectNoStore(response);
+    statuses.replacementAfterRevoke = await reads(replacement.secret);
+    expect(statuses.replacementAfterRevoke).toEqual(denied);
+    const mine = named(card, t.restBrowserToken);
+    await expect(mine.getByText("Revoked", { exact: true })).toHaveCount(2);
+  });
+
+  ctx.emit("accessTokens.browser.rest.bearerStatuses", statuses);
   ctx.emit("accessTokens.browser.rest", true);
 }
 

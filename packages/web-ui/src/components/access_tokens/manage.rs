@@ -15,9 +15,10 @@ use crate::components::icon::{Icon, IconName};
 
 use super::create::RevealView;
 use super::logic::{
-    REVOKE_UNKNOWN_OUTCOME, ROTATE_UNKNOWN_OUTCOME, audience_detail, audience_label, event_label,
-    failure_message, format_date, format_short_date, is_live, last_used_short, last_used_title,
-    no_effective_access_text, relative_expiry, unavailable_environments_text,
+    REVOKE_UNKNOWN_OUTCOME, ROTATE_UNKNOWN_OUTCOME, TokenAudience, audience_detail, audience_label,
+    event_label, failure_message, format_date, format_short_date, is_live, last_used_short,
+    last_used_title, no_effective_access_text, relative_expiry, revoke_confirm_text,
+    rotate_confirm_text, rotate_zero_downtime_text, unavailable_environments_text,
     unpermitted_scopes_text,
 };
 use super::{EnvChip, EnvChips, Spinner, TokenStatusChip};
@@ -329,7 +330,7 @@ pub(super) fn RevokeDialog(
                 }
                 div { class: "modal-body",
                     p { class: "cfat-confirm-text",
-                        "This immediately blocks new requests from any agent using this token. A tool call already in progress may finish. Revocation cannot be undone."
+                        "{revoke_confirm_text(TokenAudience::from_value(&token.audience))}"
                     }
                     if let Some(message) = error() {
                         div { class: "sd-callout sd-callout-danger", role: "alert", "{message}" }
@@ -457,11 +458,11 @@ pub(super) fn RotateDialog(
                     }
                     div { class: "modal-body",
                         p { class: "cfat-confirm-text",
-                            "A replacement token with the same grant is issued and the current token is revoked at the same moment. The agent stops connecting until you update it with the new secret."
+                            "{rotate_confirm_text(TokenAudience::from_value(&token.audience))}"
                         }
                         div { class: "sd-callout sd-callout-info",
                             Icon { name: IconName::Info, size: 13 }
-                            div { "Need zero downtime? Create a second token, update the agent, then revoke this one." }
+                            div { "{rotate_zero_downtime_text(TokenAudience::from_value(&token.audience))}" }
                         }
                         if let Some(message) = error() {
                             div { class: "sd-callout sd-callout-danger", role: "alert", "{message}" }

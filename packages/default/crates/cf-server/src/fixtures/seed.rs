@@ -1637,9 +1637,13 @@ async fn seed_cve_evidence(
 /// Creates the fixture POA&Ms through the POA&M service, acting as the first
 /// `admin` user of `admin.users`.
 ///
-/// A POA&M whose title already exists is skipped, so restarts do not add
-/// copies. A POA&M that names a system without a seeded observation of its
-/// CVE fails the seed with that system in the error.
+/// A POA&M whose title already exists is not created again; instead every
+/// listed system that was never linked for the CVE is linked to it, so a run
+/// that failed between the create and a link is repaired by the next start.
+/// A retired link counts as linked: a finding that a developer unlinked, or
+/// a POA&M that they closed, stays as it is.
+/// A POA&M that names a system without a seeded observation of its CVE fails
+/// the seed with that system in the error.
 async fn seed_poams(
     pool: &PgPool,
     poams: &[FixturePoam],
@@ -1676,15 +1680,8 @@ async fn seed_poams(
         |poam: &FixturePoam, error| anyhow::anyhow!("fixture POA&M '{}': {error:?}", poam.id);
 
     let mut created = 0usize;
+    let mut linked = 0usize;
     for poam in poams {
-        let exists: bool =
-            sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM poams WHERE title = $1)")
-                .bind(&poam.title)
-                .fetch_one(pool)
-                .await?;
-        if exists {
-            continue;
-        }
         let mut subjects = Vec::with_capacity(poam.systems.len());
         for system in &poam.systems {
             let observation = observations
@@ -1697,34 +1694,63 @@ async fn seed_poams(
                 })?;
             subjects.push(observation.clone());
         }
-        let Some((first, rest)) = subjects.split_first() else {
+        let Some(first) = subjects.first() else {
             anyhow::bail!("fixture POA&M '{}' names no systems", poam.id);
         };
 
-        let detail = poam_service::create_cve(
-            pool,
-            &actor,
-            CreateCvePoamRequest {
-                observation: first.clone(),
-                title: poam.title.clone(),
-                plan: poam.plan.clone(),
-                owner: poam.owner.clone(),
-                assignee: None,
-                target_date: None,
-                risk: poam.risk,
-                default_milestones: false,
-                assignment_version_ids: Vec::new(),
-            },
-            &SystemClock,
+        // The POA&M service creates a plan and links each further subject in
+        // separate transactions, so a failed run can leave a plan with only
+        // some subjects. Reconcile instead of skipping: find the plan by its
+        // fixture title and link every expected subject that has no link
+        // record. Retired records count, because closing a plan retires its
+        // links and a completed plan rejects new ones.
+        let existing: Option<(Uuid, i64)> = sqlx::query_as(
+            "SELECT id, revision FROM poams WHERE title = $1 ORDER BY created_at, id LIMIT 1",
         )
-        .await
-        .map_err(|error| service_error(poam, error))?;
-        let mut revision = detail.poam.revision;
-        for observation in rest {
+        .bind(&poam.title)
+        .fetch_optional(pool)
+        .await?;
+        let (poam_id, mut revision) = match existing {
+            Some(found) => found,
+            None => {
+                let detail = poam_service::create_cve(
+                    pool,
+                    &actor,
+                    CreateCvePoamRequest {
+                        observation: first.clone(),
+                        title: poam.title.clone(),
+                        plan: poam.plan.clone(),
+                        owner: poam.owner.clone(),
+                        assignee: None,
+                        target_date: None,
+                        risk: poam.risk,
+                        default_milestones: false,
+                        assignment_version_ids: Vec::new(),
+                    },
+                    &SystemClock,
+                )
+                .await
+                .map_err(|error| service_error(poam, error))?;
+                created += 1;
+                (detail.poam.id, detail.poam.revision)
+            }
+        };
+        let recorded: Vec<Uuid> = sqlx::query_scalar(
+            "SELECT system_id FROM poam_cve_finding_links \
+             WHERE poam_id = $1 AND canonical_cve_id = $2",
+        )
+        .bind(poam_id)
+        .bind(&poam.cve)
+        .fetch_all(pool)
+        .await?;
+        for observation in subjects
+            .iter()
+            .filter(|subject| !recorded.contains(&subject.system_id))
+        {
             revision = poam_service::link_cve_finding(
                 pool,
                 &actor,
-                detail.poam.id,
+                poam_id,
                 AddCveFindingRequest {
                     revision,
                     observation: observation.clone(),
@@ -1735,11 +1761,15 @@ async fn seed_poams(
             .map_err(|error| service_error(poam, error))?
             .poam
             .revision;
+            linked += 1;
         }
-        created += 1;
     }
 
-    tracing::info!("Seeded {} fixture POA&Ms", created);
+    tracing::info!(
+        "Seeded fixture POA&Ms: {} created, {} subjects linked",
+        created,
+        linked
+    );
     Ok(())
 }
 
@@ -2008,6 +2038,133 @@ mod tests {
         }))
         .expect("POA&M parses");
         assert_eq!(poam.risk, crate::models::poam::PoamRisk::Medium);
+    }
+
+    /// Writes a two-system fixture whose only POA&M lists `poam_systems`, and
+    /// seeds the database from it as a server start does.
+    async fn seed_restart_fixture(pool: &PgPool, poam_systems: &[&str]) {
+        let system = |id: &str, environment: &str, hash: char| {
+            serde_json::json!({
+                "id": id, "hostname": format!("fx-{id}"), "environment": environment,
+                "flake": "fx-flake", "commit": format!("fx-commit-{id}"), "generation": 1,
+                "storePath": format!(
+                    "/nix/store/{}-nixos-system-fx-{id}", hash.to_string().repeat(32)
+                ),
+            })
+        };
+        let fixture = serde_json::json!({
+            "environments": [{"name": "staging"}, {"name": "production"}],
+            "flakes": {"registry": [{
+                "id": "fl-1", "name": "fx-flake", "url": "https://example.invalid/fx.git"
+            }]},
+            "systems": [system("sys-1", "staging", 'a'), system("sys-2", "production", 'b')],
+            "builds": {"active": [], "history": [], "stats": {}, "workers": []},
+            "evaluations": {"active": [], "history": [], "stats": {}},
+            "cves": {
+                "list": [{
+                    "id": "CVE-2099-0001", "pkg": "openssl", "cvss": 9.8,
+                    "affected": ["sys-1", "sys-2"]
+                }],
+                "stats": {}, "insights": {}
+            },
+            "policies": [], "compliance": [], "caches": [], "scanning": {}, "hardening": [],
+            "admin": {"users": [{
+                "id": "u-1", "name": "Fixture Admin",
+                "email": "fx-admin@example.invalid", "role": "admin"
+            }]},
+            "poams": [{
+                "id": "poam-fx", "cve": "CVE-2099-0001", "systems": poam_systems,
+                "title": "Restart fixture", "plan": "p", "owner": "o", "risk": "medium"
+            }],
+        });
+        let file = tempfile::NamedTempFile::new().expect("fixture file");
+        std::fs::write(file.path(), fixture.to_string()).expect("write fixture");
+        seed_from_fixture(pool, file.path())
+            .await
+            .expect("fixture seeds");
+    }
+
+    /// Returns every link of the fixture POA&M as (hostname, active), and
+    /// checks that exactly one POA&M exists.
+    async fn restart_fixture_links(pool: &PgPool) -> Vec<(String, bool)> {
+        let poams: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM poams")
+            .fetch_one(pool)
+            .await
+            .expect("count POA&Ms");
+        assert_eq!(poams, 1, "a restart must not copy the POA&M");
+        sqlx::query_as(
+            "SELECT system.hostname, link.retired_at IS NULL FROM poam_cve_finding_links link \
+             JOIN systems system ON system.id = link.system_id ORDER BY system.hostname",
+        )
+        .fetch_all(pool)
+        .await
+        .expect("links")
+    }
+
+    /// A start that failed after creating a POA&M leaves it with only its
+    /// first system. The next start links the missing system, later starts
+    /// change nothing, and a link that a developer retired is not restored.
+    #[sqlx::test(migrations = "./migrations")]
+    #[ignore = "requires a verified disposable DATABASE_URL"]
+    async fn restart_completes_a_partially_seeded_poam(pool: PgPool) {
+        use crate::auth::authorization::CredentialIdentity;
+        use crate::services::poam::{self as poam_service, PoamActor, SystemClock};
+
+        let link = |hostname: &str, active| (hostname.to_owned(), active);
+
+        // The state after an interrupted start: created, second link missing.
+        seed_restart_fixture(&pool, &["sys-1"]).await;
+        assert_eq!(restart_fixture_links(&pool).await, [link("fx-sys-1", true)]);
+
+        for _ in 0..2 {
+            seed_restart_fixture(&pool, &["sys-1", "sys-2"]).await;
+            assert_eq!(
+                restart_fixture_links(&pool).await,
+                [link("fx-sys-1", true), link("fx-sys-2", true)]
+            );
+        }
+
+        let (poam_id, revision): (Uuid, i64) = sqlx::query_as("SELECT id, revision FROM poams")
+            .fetch_one(&pool)
+            .await
+            .expect("POA&M");
+        let finding_id: Uuid = sqlx::query_scalar(
+            "SELECT link.cve_finding_id FROM poam_cve_finding_links link \
+             JOIN systems system ON system.id = link.system_id WHERE system.hostname = 'fx-sys-2'",
+        )
+        .fetch_one(&pool)
+        .await
+        .expect("second finding");
+        let user_id: Uuid =
+            sqlx::query_scalar("SELECT id FROM users WHERE email = 'fx-admin@example.invalid'")
+                .fetch_one(&pool)
+                .await
+                .expect("fixture admin");
+        let actor = PoamActor {
+            credential: CredentialIdentity::BrowserSession,
+            user_id,
+            identifier: "fx-admin@example.invalid".to_owned(),
+            is_admin: true,
+            can_mutate: true,
+            environment_ids: Vec::new(),
+            request_origin: None,
+        };
+        poam_service::unlink_cve_finding(
+            &pool,
+            &actor,
+            poam_id,
+            finding_id,
+            revision,
+            &SystemClock,
+        )
+        .await
+        .expect("unlink the second system");
+
+        seed_restart_fixture(&pool, &["sys-1", "sys-2"]).await;
+        assert_eq!(
+            restart_fixture_links(&pool).await,
+            [link("fx-sys-1", true), link("fx-sys-2", false)]
+        );
     }
 
     #[test]

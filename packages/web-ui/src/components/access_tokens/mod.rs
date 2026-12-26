@@ -236,6 +236,7 @@ pub fn AccessTokensCard() -> Element {
                         Icon { name: IconName::Key, size: 13 }
                         "Access tokens"
                         span { class: "chip chip-info", style: "font-size: 9px;", "MCP" }
+                        span { class: "chip chip-info", style: "font-size: 9px;", "REST API" }
                     }
                     p { class: "cfat-lead", "{card_description(role)}" }
                 }

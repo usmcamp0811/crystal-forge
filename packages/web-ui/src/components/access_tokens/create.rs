@@ -20,9 +20,9 @@ use super::logic::{
     AUTH_HEADER_EXAMPLE, CreateErrors, REST_AUTH_HELP, TokenAudience, audience_scopes,
     build_create_request, create_failure, create_intro, env_dot_color, environments_help,
     expiry_date, format_short_date, initial_form, lifetime_label, masked_token, mcp_endpoint_text,
-    offered_audiences, production_write_confirmation_text, production_write_selected,
-    rest_curl_example, review_note, review_summary, scope_unavailable_text, select_audience,
-    set_selected, validate_create,
+    offered_audiences, previous_token_effect, production_write_confirmation_text,
+    production_write_selected, rest_curl_example, review_note, review_summary,
+    scope_unavailable_text, select_audience, set_selected, validate_create,
 };
 
 /// DOM id of the create dialog. Focus handling addresses the dialog by id.
@@ -426,6 +426,7 @@ pub(super) fn RevealView(
     let audience = TokenAudience::from_value(&issued.metadata.audience);
     let rest = audience == TokenAudience::Api;
     let holder = audience.holder();
+    let previous_effect = previous_token_effect(audience);
     let (endpoint_label, endpoint, endpoint_url, copied_text, config_example, config_help) = if rest
     {
         let url = base_url();
@@ -434,7 +435,7 @@ pub(super) fn RevealView(
             url.clone(),
             Some(url.clone()),
             "Base URL copied to clipboard.",
-            rest_curl_example(&url),
+            rest_curl_example(&url, &issued.metadata.scopes),
             REST_AUTH_HELP,
         )
     } else {
@@ -494,10 +495,10 @@ pub(super) fn RevealView(
                     if let Some(hint) = previous_hint {
                         " The previous token "
                         span { class: "mono", "{hint}" }
-                        " was revoked; agents using it stop working until updated."
+                        " was revoked; {previous_effect}"
                     }
                     if previous_unnamed {
-                        " The previous token was revoked; agents using it stop working until updated."
+                        " The previous token was revoked; {previous_effect}"
                     }
                 }
             }
